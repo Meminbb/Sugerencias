@@ -335,7 +335,12 @@ new ResizeObserver(() => { if ($('#tab-red').classList.contains('active')) redim
 /* =====================================================================
    FILTROS
    ===================================================================== */
-const FILTRO_INICIAL = () => ({ buscar: '', cats: new Set(CATS), sub: '', tprod: '', rot: '', t3cat: '', t3: '', ids: null, idsTxt: '', zona: '', tam: '', terr: '', canal: '', catp: '', catd: '', catsug: '', sku: '' });
+// Todas las categorías en las que una tienda puede tener más tickets (más frecuentes primero); «Sin historial» al final.
+const catTienda = t => t.catp || SIN_HIST;
+const nCatTienda = new Map(); tiendas.forEach(t => nCatTienda.set(catTienda(t), (nCatTienda.get(catTienda(t)) || 0) + 1));
+const CATS_TODAS = [...nCatTienda.keys()].filter(c => c !== SIN_HIST).sort((a, b) => nCatTienda.get(b) - nCatTienda.get(a) || a.localeCompare(b, 'es'))
+  .concat(nCatTienda.has(SIN_HIST) ? [SIN_HIST] : []);
+const FILTRO_INICIAL = () => ({ buscar: '', cats: new Set(), sub: '', tprod: '', rot: '', t3cat: '', t3: '', ids: null, idsTxt: '', zona: '', tam: '', terr: '', canal: '', catp: '', catd: '', catsug: '', sku: '' });
 const filtro = { ...FILTRO_INICIAL(), zona: '', tam: '', terr: '', canal: '', catp: '', catd: '', catsug: '', sku: '' };
 function llenarSelect(sel, valores, todos = 'Todas') {
   const conteo = new Map();
@@ -343,7 +348,6 @@ function llenarSelect(sel, valores, todos = 'Todas') {
   const ops = [...conteo.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'));
   sel.innerHTML = `<option value="">${todos}</option>` + ops.map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${fmtInt(n)})</option>`).join('');
 }
-llenarSelect($('#f-zona'), tiendas.map(t => t.zona));
 {
   const c = new Map(); tiendas.forEach(t => t.tam && c.set(t.tam, (c.get(t.tam) || 0) + 1));
   $('#f-tamano').innerHTML = '<option value="">Todos</option>' +
@@ -351,56 +355,89 @@ llenarSelect($('#f-zona'), tiendas.map(t => t.zona));
 }
 llenarSelect($('#f-territorio'), tiendas.map(t => t.terr), 'Todos');
 llenarSelect($('#f-canal'), tiendas.map(t => t.canal), 'Todos');
-llenarSelect($('#f-catprin'), tiendas.map(t => t.catp));
 llenarSelect($('#f-catdist'), tiendas.map(t => t.catd));
 llenarSelect($('#f-catsug'), tiendas.flatMap(t => [...t.catsSug]));
 llenarSelect($('#f-t3cat'), tiendas.flatMap(t => t.top3));
-{
-  // combinaciones de top 3 (sin importar el orden) con al menos 10 tiendas
-  const c = new Map(); tiendas.forEach(t => { if (t.top3.length) c.set(t.top3Key, (c.get(t.top3Key) || 0) + 1); });
-  const ops = [...c.entries()].filter(([, n]) => n >= 10).sort((a, b) => b[1] - a[1]);
-  const resto = [...c.values()].filter(n => n < 10).reduce((a, n) => a + n, 0);
-  $('#f-t3').innerHTML = '<option value="">Todas</option>' + ops.map(([k, n]) => `<option value="${esc(k)}">${esc(k.split(' + ').map(capital).join(' + '))} (${fmtInt(n)})</option>`).join('') +
-    (resto ? `<option value="__otras">Otras combinaciones (${fmtInt(resto)})</option>` : '');
-  window.__t3comunes = new Set(ops.map(([k]) => k));
+/* ---------- buscador de categorías (combobox con selección múltiple) ---------- */
+const PROD_CAT = D.productos_por_categoria || {};
+const sinAcento = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const nombreCat = c => c === SIN_HIST ? 'Sin historial' : capital(c);
+const catIn = $('#f-cat-input'), catLista = $('#f-cat-lista');
+let catOpciones = [], catActiva = -1;
+function pintarCatLista() {
+  const q = sinAcento(catIn.value.trim());
+  catOpciones = CATS_TODAS.filter(c => !q || sinAcento(nombreCat(c)).includes(q));
+  if (catActiva >= catOpciones.length) catActiva = catOpciones.length - 1;
+  catLista.innerHTML = catOpciones.map((c, i) => {
+    const pc = PROD_CAT[c], sel = filtro.cats.has(c);
+    return `<li role="option" data-cat="${esc(c)}" aria-selected="${sel}" class="${i === catActiva ? 'activa' : ''}${sel ? ' elegida' : ''}">
+      <span class="ck">${sel ? '✓' : ''}</span><span class="dot" style="background:${colorCat(c)}"></span>
+      <span class="c-nom">${esc(nombreCat(c))}</span>
+      <span class="c-num">${pc ? `${fmtInt(pc[0])} productos · ` : ''}${fmtInt(nCatTienda.get(c))} ${nCatTienda.get(c) === 1 ? "tienda" : "tiendas"}</span></li>`;
+  }).join('') || '<li class="vacia">Ninguna categoría coincide.</li>';
+  catLista.querySelector('li.activa')?.scrollIntoView({ block: 'nearest' });
 }
-$('#f-agrupacion').innerHTML = CATS.map(c => {
-  const n = tiendas.filter(t => agrup.get(t.g).categoria === c).length;
-  return `<label><input type="checkbox" value="${esc(c)}" checked><span class="dot" style="background:${colorCat(c)}"></span>${esc(capital(c))} <span class="muted">(${fmtInt(n)})</span></label>`;
-}).join('');
+const abrirCat = () => { catLista.hidden = false; catIn.setAttribute('aria-expanded', 'true'); pintarCatLista(); };
+const cerrarCat = () => { catLista.hidden = true; catIn.setAttribute('aria-expanded', 'false'); catActiva = -1; };
+function pintarChips() {
+  const cs = CATS_TODAS.filter(c => filtro.cats.has(c));
+  $('#f-cat-chips').innerHTML = cs.map(c => `<span class="chip"><span class="dot" style="background:${colorCat(c)}"></span>${esc(nombreCat(c))}` +
+    ` <span class="muted">${fmtInt(nCatTienda.get(c))}</span><button type="button" data-quitar="${esc(c)}" aria-label="Quitar ${esc(nombreCat(c))}">×</button></span>`).join('') +
+    (cs.length > 1 ? '<button type="button" class="link" data-quitar="__todas">Quitar todas</button>' : '');
+}
+function alternarCat(c) {
+  filtro.cats.has(c) ? filtro.cats.delete(c) : filtro.cats.add(c);
+  catIn.value = ''; pintarChips(); pintarCatLista(); aplicarFiltros();
+}
+catIn.addEventListener('focus', abrirCat);
+catIn.addEventListener('click', abrirCat);
+catIn.addEventListener('input', () => { catActiva = catIn.value.trim() ? 0 : -1; abrirCat(); });
+catIn.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (catLista.hidden) abrirCat();
+    const n = catOpciones.length; if (!n) return;
+    catActiva = e.key === 'ArrowDown' ? (catActiva + 1) % n : (catActiva - 1 + n) % n; pintarCatLista();
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); const c = catOpciones[catActiva >= 0 ? catActiva : 0]; if (c && !catLista.hidden) alternarCat(c);
+  } else if (e.key === 'Escape') { cerrarCat(); }
+  else if (e.key === 'Backspace' && !catIn.value && filtro.cats.size) { alternarCat(CATS_TODAS.filter(c => filtro.cats.has(c)).pop()); }
+});
+catLista.addEventListener('mousedown', e => e.preventDefault());   // no perder el foco del buscador al elegir
+catLista.addEventListener('click', e => { const li = e.target.closest('li[data-cat]'); if (li) alternarCat(li.dataset.cat); });
+catIn.addEventListener('blur', () => setTimeout(cerrarCat, 120));
+$('#f-cat-chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-quitar]'); if (!b) return;
+  if (b.dataset.quitar === '__todas') filtro.cats.clear(); else filtro.cats.delete(b.dataset.quitar);
+  pintarChips(); if (!catLista.hidden) pintarCatLista(); aplicarFiltros();
+});
 $('#f-subgrupo').innerHTML = '<option value="">Todos</option>' + ORDEN_AGR.map(id =>
   `<option value="${id}">${esc(nombreCorto(agrup.get(id)))} (${fmtInt(porAgr.get(id).length)})</option>`).join('');
 {
   const c = new Map(); tiendas.forEach(t => { const v = agrup.get(t.g).tamano_producto; if (v) c.set(v, (c.get(v) || 0) + 1); });
   $('#f-tprod').innerHTML = '<option value="">Todos</option>' + [...c.keys()].sort((a, b) => TAM_PROD.indexOf(a) - TAM_PROD.indexOf(b))
     .map(v => `<option value="${esc(v)}">${esc(v)} (${fmtInt(c.get(v))})</option>`).join('');
-  const nO = tiendas.filter(t => t.baja.length).length, nD = tiendas.filter(t => recibe.has(t.id)).length;
-  $('#f-rot').innerHTML = `<option value="">Todas</option><option value="origen">Tienen productos para mover (${fmtInt(nO)})</option><option value="destino">Podrían recibir productos (${fmtInt(nD)})</option>`;
 }
-const mapa = { 'f-subgrupo': 'sub', 'f-tprod': 'tprod', 'f-rot': 'rot', 'f-t3cat': 't3cat', 'f-t3': 't3', 'f-zona': 'zona', 'f-tamano': 'tam', 'f-territorio': 'terr', 'f-canal': 'canal', 'f-catprin': 'catp', 'f-catdist': 'catd', 'f-catsug': 'catsug' };
+const mapa = { 'f-subgrupo': 'sub', 'f-tprod': 'tprod', 'f-t3cat': 't3cat', 'f-tamano': 'tam', 'f-territorio': 'terr', 'f-canal': 'canal', 'f-catdist': 'catd', 'f-catsug': 'catsug' };
 Object.entries(mapa).forEach(([id, k]) => $('#' + id).addEventListener('change', e => {
   filtro[k] = e.target.value; aplicarFiltros();
   if (['sub', 'zona', 'tam', 'tprod'].includes(k)) { const v = tiendas.filter(t => t.vis); ajustarVista(v.length ? v : null); }
 }));
 $('#f-buscar').addEventListener('input', e => { filtro.buscar = e.target.value.trim().toLowerCase(); aplicarFiltros(); });
-$('#f-agrupacion').addEventListener('change', () => {
-  filtro.cats = new Set([...document.querySelectorAll('#f-agrupacion input:checked')].map(i => i.value)); aplicarFiltros();
-});
 $('#f-producto-x').onclick = () => { filtro.sku = ''; filtro.ids = null; aplicarFiltros(); };
 $('#limpiar').onclick = () => {
   Object.assign(filtro, FILTRO_INICIAL());
   $('#f-buscar').value = ''; Object.keys(mapa).forEach(id => { $('#' + id).value = ''; });
-  document.querySelectorAll('#f-agrupacion input').forEach(i => { i.checked = true; });
+  catIn.value = ''; pintarChips();
   aplicarFiltros(); ajustarVista();
 };
 function hayFiltros() {
-  return !!(filtro.buscar || filtro.sub || filtro.tprod || filtro.rot || filtro.t3cat || filtro.t3 || filtro.ids || filtro.zona || filtro.tam || filtro.terr || filtro.canal || filtro.catp || filtro.catd || filtro.catsug || filtro.sku || filtro.cats.size < CATS.length);
+  return !!(filtro.buscar || filtro.sub || filtro.tprod || filtro.rot || filtro.t3cat || filtro.t3 || filtro.ids || filtro.zona || filtro.tam || filtro.terr || filtro.canal || filtro.catp || filtro.catd || filtro.catsug || filtro.sku || filtro.cats.size > 0);
 }
 function pasa(t) {
   const a = agrup.get(t.g);
-  return filtro.cats.has(a.categoria) && (!filtro.sub || t.g === +filtro.sub) && (!filtro.tprod || a.tamano_producto === filtro.tprod) &&
+  return (!filtro.cats.size || filtro.cats.has(catTienda(t))) && (!filtro.sub || t.g === +filtro.sub) && (!filtro.tprod || a.tamano_producto === filtro.tprod) &&
     (!filtro.rot || (filtro.rot === 'origen' ? t.baja.length > 0 : recibe.has(t.id))) && (!filtro.ids || filtro.ids.has(t.id)) && (!filtro.t3cat || t.top3Set.has(filtro.t3cat)) &&
-    (!filtro.t3 || (filtro.t3 === '__otras' ? t.top3.length > 0 && !window.__t3comunes.has(t.top3Key) : t.top3Key === filtro.t3)) && (!filtro.buscar || t.id.toLowerCase().includes(filtro.buscar)) &&
+    (!filtro.buscar || t.id.toLowerCase().includes(filtro.buscar)) &&
     (!filtro.zona || t.zona === filtro.zona) && (!filtro.tam || t.tam === filtro.tam) && (!filtro.terr || t.terr === filtro.terr) &&
     (!filtro.canal || t.canal === filtro.canal) && (!filtro.catp || t.catp === filtro.catp) && (!filtro.catd || t.catd === filtro.catd) &&
     (!filtro.catsug || t.catsSug.has(filtro.catsug)) && (!filtro.sku || t.skus.has(filtro.sku));
@@ -493,15 +530,17 @@ function porQue(t, s) {
   return `Lo vende el ${s.punt}% de las tiendas activas: es de los productos más populares.`;
 }
 const DETALLE_VACIO = $('#detalle').innerHTML;
+const BTN_VOLVER = `<button class="volver" id="volver-agr" aria-label="Regresar a las agrupaciones" title="Regresar a las agrupaciones">←</button>`;
+$("#detalle").addEventListener("click", e => { if (e.target.closest("#volver-agr")) limpiarSeleccion(); });
 function limpiarSeleccion() {
   if (!seleccion && $('#detalle').innerHTML === DETALLE_VACIO) return;
-  seleccion = null;
+  seleccion = null; $("#panel").classList.remove("con-tienda");
   $('#detalle').innerHTML = DETALLE_VACIO;
   document.querySelectorAll('#grupos li.sel').forEach(li => li.classList.remove('sel'));
   pedirDibujo();
 }
 function seleccionar(t, centrar) {
-  seleccion = t;
+  seleccion = t; $("#panel").classList.add("con-tienda");
   const pt = t.panel || 'Sin zona';
   if (!abiertos.has(pt) && t.vis) { abiertos.add(pt); renderGrupos(); }
   const vl = visPorPanel.get(pt) || [], pos = vl.indexOf(t);
@@ -516,6 +555,7 @@ function seleccionar(t, centrar) {
   const a = agrup.get(t.g);
   const fila = (k, v) => v === null || v === undefined || v === '' ? '' : `<dt>${k}</dt><dd>${esc(v)}</dd>`;
   $('#detalle').innerHTML = `
+    ${BTN_VOLVER}
     <div class="t-id">${esc(t.id)}</div>
     <div class="agr-badge"><span class="dot" style="background:${colorAgr(t.g)}"></span>${esc(nombreCorto(a))}</div>
     <dl class="attrs">
@@ -574,9 +614,9 @@ function mostrarPanel(p) {
         <span style="width:38px;text-align:right">${fmt(100 * n / total, 0)}%</span></div>`).join('');
   const sugs = new Map(); lista.forEach(t => t.sug.forEach(s => sugs.set(s.p, (sugs.get(s.p) || 0) + 1)));
   const topS = [...sugs.entries()].sort((x, y) => y[1] - x[1]).slice(0, 5);
-  seleccion = null;
+  seleccion = null; $("#panel").classList.add("con-tienda");
   $('#detalle').innerHTML = `
-    <div class="agr-badge" style="margin-top:0"><b style="color:var(--ink);font-size:16px">${esc(p === 'Sin historial' ? 'Sin historial de ventas' : 'Zona ' + capital(p))}</b></div>
+    ${BTN_VOLVER}<div class="agr-badge" style="margin-top:0"><b style="color:var(--ink);font-size:16px">${esc(p === 'Sin historial' ? 'Sin historial de ventas' : 'Zona ' + capital(p))}</b></div>
     <p class="muted" style="font-size:12.5px;margin:0 0 10px">${p === 'Sin historial' ? 'Tiendas sin ventas en el entrenamiento: reciben lo más vendido en general.'
       : 'Aquí el KNN mejorado busca los vecinos de cada tienda: sus 30 tiendas más parecidas de esta zona, comparando categorías y productos Arca.'}</p>
     <dl class="attrs">
@@ -589,9 +629,9 @@ function mostrarPanel(p) {
     <h3 style="margin-top:10px">Tamaño de tienda</h3>${barras(cuenta(t => t.tam), lista.length)}
     <h3 style="margin-top:10px">Productos más sugeridos</h3>
     ${topS.map(([pr, n]) => `<div style="font-size:12px;margin:4px 0"><b>${fmtInt(n)}</b> tiendas · ${esc(pr.nombre)}</div>`).join('')}
-    ${zi ? '<button class="link" id="solo-zona" style="margin-top:8px">Mostrar solo esta zona →</button>' : ''}`;
+    ${zi ? '<button class="link" id="solo-zona" style="margin-top:8px">Ver esta zona en la red →</button>' : ''}`;
   const b = $('#solo-zona');
-  if (b) b.onclick = () => { filtro.zona = p; $('#f-zona').value = p; aplicarFiltros(); ajustarVista(lista); };
+  if (b) b.onclick = () => { ajustarVista(lista); pedirDibujo(); };
   pedirDibujo();
 }
 function mostrarAgrupacion(id) {
@@ -604,9 +644,9 @@ function mostrarAgrupacion(id) {
         <span style="width:110px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(titulo(k))}</span>
         <span class="barra" style="flex:1;margin:0"><i style="width:${100 * n / total}%;background:${colorAgr(id)}"></i></span>
         <span style="width:38px;text-align:right">${fmt(100 * n / total, 0)}%</span></div>`).join('');
-  seleccion = null;
+  seleccion = null; $("#panel").classList.add("con-tienda");
   $('#detalle').innerHTML = `
-    <div class="agr-badge" style="margin-top:0"><span class="dot" style="background:${colorAgr(id)};width:14px;height:14px"></span><b style="color:var(--ink);font-size:15px">${esc(nombreCorto(a))}</b></div>
+    ${BTN_VOLVER}<div class="agr-badge" style="margin-top:0"><span class="dot" style="background:${colorAgr(id)};width:14px;height:14px"></span><b style="color:var(--ink);font-size:15px">${esc(nombreCorto(a))}</b></div>
     <p class="muted" style="font-size:12.5px;margin:0 0 10px">${esc(a.descripcion)}</p>
     <dl class="attrs">
       <dt>Tiendas</dt><dd>${fmtInt(lista.length)}</dd>

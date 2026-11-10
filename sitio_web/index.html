@@ -29,20 +29,21 @@
       <label class="campo">Buscar tienda
         <input id="f-buscar" type="search" placeholder="ID de tienda, p. ej. 00c47b" autocomplete="off">
       </label>
-      <fieldset class="campo">
-        <legend>Categoría más frecuente <span class="hint">(por tickets)</span></legend>
-        <div id="f-agrupacion" class="checks"></div>
-      </fieldset>
+      <div class="campo">
+        <label for="f-cat-input">Categoría más frecuente <span class="hint">(por tickets)</span></label>
+        <div class="combo">
+          <input id="f-cat-input" type="search" placeholder="Busca o elige una categoría…" autocomplete="off"
+                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-cat-lista">
+          <ul id="f-cat-lista" class="combo-lista" role="listbox" hidden></ul>
+        </div>
+        <div id="f-cat-chips" class="chips"></div>
+      </div>
       <label class="campo">Tamaño de producto <span class="hint">(en esa categoría)</span> <select id="f-tprod"></select></label>
       <label class="campo">Grupo <select id="f-subgrupo"></select></label>
-      <label class="campo">Baja rotación <select id="f-rot"></select></label>
-      <label class="campo">Zona <select id="f-zona"></select></label>
       <label class="campo">Tamaño <select id="f-tamano"></select></label>
       <label class="campo">Territorio <select id="f-territorio"></select></label>
       <label class="campo">Canal <select id="f-canal"></select></label>
-      <label class="campo">Categoría con más tickets <span class="hint">(detalle)</span> <select id="f-catprin"></select></label>
       <label class="campo">Categoría dentro de su top 3 <select id="f-t3cat"></select></label>
-      <label class="campo">Combinación de top 3 <span class="hint">(sin importar el orden)</span> <select id="f-t3"></select></label>
       <label class="campo">Categoría distintiva <span class="hint">(vende más que el promedio)</span> <select id="f-catdist"></select></label>
       <label class="campo">Categoría sugerida <select id="f-catsug"></select></label>
       <div id="f-producto-wrap" class="chip-wrap" hidden>
