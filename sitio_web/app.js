@@ -405,7 +405,7 @@ function pasa(t) {
     (!filtro.canal || t.canal === filtro.canal) && (!filtro.catp || t.catp === filtro.catp) && (!filtro.catd || t.catd === filtro.catd) &&
     (!filtro.catsug || t.catsSug.has(filtro.catsug)) && (!filtro.sku || t.skus.has(filtro.sku));
 }
-const LIMITE_LISTA = 300;
+let visPorPanel = new Map();
 function aplicarFiltros() {
   let n = 0;
   const visibles = [];
@@ -416,15 +416,73 @@ function aplicarFiltros() {
   if (filtro.sku) $('#f-producto-txt').textContent = productos.find(p => p.sku === filtro.sku)?.nombre || filtro.sku;
   else if (filtro.ids) $('#f-producto-txt').textContent = filtro.idsTxt;
   visibles.sort((a, b) => ORDEN_AGR.indexOf(a.g) - ORDEN_AGR.indexOf(b.g) || a.id.localeCompare(b.id));
-  $('#lista').innerHTML = visibles.slice(0, LIMITE_LISTA).map(t =>
-    `<li data-id="${esc(t.id)}" class="${seleccion === t ? 'sel' : ''}"><span class="dot" style="background:${colorAgr(t.g)}"></span><span class="lid">${esc(t.id)}</span>` +
-    `<span class="lmeta">${esc(t.tam || '—')} · ${esc(t.zona || '—')}</span></li>`).join('') || '<li class="muted">Ninguna tienda cumple los filtros.</li>';
-  $('#lista-mas').textContent = n > LIMITE_LISTA ? `Mostrando ${LIMITE_LISTA} de ${fmtInt(n)}; usa los filtros o el buscador para acotar.` : '';
+  visPorPanel = new Map(PANELES.map(p => [p, []]));
+  visibles.forEach(t => visPorPanel.get(t.panel || 'Sin zona')?.push(t));
+  renderGrupos();
   if (filtro.buscar && n === 1) seleccionar(visibles[0], true);
   pedirDibujo();
 }
 const porId = new Map(tiendas.map(t => [t.id, t]));
-$('#lista').addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) seleccionar(porId.get(li.dataset.id), true); });
+
+/* ---------------- panel derecho: agrupaciones (zonas) con sus tiendas desplegables ---------------- */
+const abiertos = new Set(), limiteGrupo = new Map();
+const masComun = (lista, f) => { const c = new Map(); lista.forEach(t => { const v = f(t); if (v) c.set(v, (c.get(v) || 0) + 1); });
+  const top = [...c.entries()].sort((x, y) => y[1] - x[1])[0]; return top ? { v: top[0], pct: 100 * top[1] / lista.length, n: top[1] } : null; };
+// Resumen fijo de cada agrupación (todas sus tiendas, sin filtros)
+const RESUMEN = new Map(PANELES.map(p => {
+  const l = porPanel.get(p), sugs = new Map();
+  l.forEach(t => t.sug.forEach(s => sugs.set(s.p, (sugs.get(s.p) || 0) + 1)));
+  const topS = [...sugs.entries()].sort((x, y) => y[1] - x[1])[0];
+  return [p, {
+    cat: masComun(l, t => capital(agrup.get(t.g).categoria)), tam: masComun(l, t => t.tam),
+    t3: masComun(l, t => t.top3.length ? t.top3Key.split(' + ').map(capital).join(' + ') : null),
+    sug: topS ? { p: topS[0], n: topS[1] } : null,
+    nbaja: l.reduce((n, t) => n + t.baja.length, 0), tbaja: l.filter(t => t.baja.length).length,
+  }];
+}));
+const nombrePanel = p => p === 'Sin historial' ? 'Sin historial de ventas' : p === 'Sin zona' ? 'Sin zona' : 'Zona ' + capital(p);
+function renderGrupos() {
+  const filtrando = hayFiltros();
+  const html = PANELES.map(p => {
+    const todas = porPanel.get(p), vis = visPorPanel.get(p) || [], zi = ZINFO.get(p), r = RESUMEN.get(p);
+    if (filtrando && !vis.length) return '';
+    const abierto = abiertos.has(p), lim = limiteGrupo.get(p) || 100;
+    const fila = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+    const pct = o => o ? `${esc(o.v)} <span class="muted">(${fmt(o.pct, 0)}%)</span>` : '';
+    return `<div class="grupo${abierto ? ' abierto' : ''}" data-p="${esc(p)}">
+      <button class="g-head" data-accion="toggle" aria-expanded="${abierto}">
+        <span class="chev">▸</span><span class="g-nombre">${esc(nombrePanel(p))}</span>
+        <span class="g-n">${filtrando ? `${fmtInt(vis.length)} de ${fmtInt(todas.length)}` : fmtInt(todas.length)} tiendas</span></button>
+      ${zi ? `<div class="g-kpi"><b>${fmt(zi.precision3_dic, 1)}%</b> de las sugerencias se vendieron en diciembre (Precision@3)</div>`
+        : `<div class="g-kpi muted">${p === 'Sin historial' ? 'Sin ventas previas: reciben los productos más vendidos en general.' : 'Tiendas sin zona asignada.'}</div>`}
+      <dl class="attrs g-attrs">
+        ${fila('Categoría', pct(r.cat))}${fila('Tamaño', pct(r.tam))}${fila('Top 3', pct(r.t3))}
+        ${r.sug ? fila('Más sugerido', `${esc(r.sug.p.nombre)} <span class="muted">(${fmtInt(r.sug.n)} tiendas)</span>`) : ''}
+        ${fila('Baja rotación', r.nbaja ? `${fmtInt(r.nbaja)} productos para mover en ${fmtInt(r.tbaja)} tiendas` : 'ninguno')}
+      </dl>
+      <div class="g-acciones">
+        <button class="link" data-accion="toggle">${abierto ? 'Ocultar tiendas ▴' : `Ver tiendas (${fmtInt(vis.length)}) ▾`}</button>
+        <button class="link" data-accion="perfil">Perfil completo</button>
+        <button class="link" data-accion="red">Ver en la red</button>
+      </div>
+      ${abierto ? `<ul class="lista">${vis.slice(0, lim).map(t =>
+        `<li data-id="${esc(t.id)}" class="${seleccion === t ? 'sel' : ''}"><span class="dot" style="background:${colorAgr(t.g)}"></span><span class="lid">${esc(t.id)}</span>` +
+        `<span class="lmeta">${esc(t.tam || '—')} · ${esc(capital(agrup.get(t.g).categoria))}</span></li>`).join('')}</ul>
+        ${vis.length > lim ? `<button class="link g-mas" data-accion="mas">Mostrar ${fmtInt(Math.min(100, vis.length - lim))} más (van ${fmtInt(lim)} de ${fmtInt(vis.length)})</button>` : ''}` : ''}
+    </div>`;
+  }).join('');
+  $('#grupos').innerHTML = html || '<p class="muted">Ninguna tienda cumple los filtros.</p>';
+}
+$('#grupos').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]');
+  if (li) { seleccionar(porId.get(li.dataset.id), true); return; }
+  const b = e.target.closest('[data-accion]'); if (!b) return;
+  const p = b.closest('.grupo').dataset.p, acc = b.dataset.accion;
+  if (acc === 'toggle') { abiertos.has(p) ? abiertos.delete(p) : abiertos.add(p); renderGrupos(); }
+  else if (acc === 'mas') { limiteGrupo.set(p, (limiteGrupo.get(p) || 100) + 100); renderGrupos(); }
+  else if (acc === 'perfil') mostrarPanel(p);
+  else if (acc === 'red') { const v = visPorPanel.get(p); ajustarVista(v && v.length ? v : porPanel.get(p)); pedirDibujo(); }
+});
 
 /* =====================================================================
    PANEL DE DETALLE
@@ -439,12 +497,17 @@ function limpiarSeleccion() {
   if (!seleccion && $('#detalle').innerHTML === DETALLE_VACIO) return;
   seleccion = null;
   $('#detalle').innerHTML = DETALLE_VACIO;
-  document.querySelectorAll('#lista li.sel').forEach(li => li.classList.remove('sel'));
+  document.querySelectorAll('#grupos li.sel').forEach(li => li.classList.remove('sel'));
   pedirDibujo();
 }
 function seleccionar(t, centrar) {
   seleccion = t;
-  document.querySelectorAll('#lista li').forEach(li => li.classList.toggle('sel', li.dataset.id === t.id));
+  const pt = t.panel || 'Sin zona';
+  if (!abiertos.has(pt) && t.vis) { abiertos.add(pt); renderGrupos(); }
+  const vl = visPorPanel.get(pt) || [], pos = vl.indexOf(t);
+  if (pos >= (limiteGrupo.get(pt) || 100)) { limiteGrupo.set(pt, Math.ceil((pos + 1) / 100) * 100); renderGrupos(); }
+  document.querySelectorAll('#grupos li').forEach(li => li.classList.toggle('sel', li.dataset.id === t.id));
+  document.querySelector('#grupos li.sel')?.scrollIntoView({ block: 'nearest' });
   if (centrar) {
     vistaManual = true;
     const s = Math.max(vista.s, 2.2);
