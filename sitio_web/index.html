@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sugerencias Arca por tienda · Equipo 3</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Sugerencias de productos Arca por tienda</h1>
+    <p id="subtitulo" class="muted">Cargando datos…</p>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="red" aria-selected="true">Red de tiendas</button>
+    <button role="tab" data-tab="rendimiento" aria-selected="false">Rendimiento</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ============ RED ============ -->
+  <section id="tab-red" class="tab-panel active">
+    <aside class="filtros">
+      <div class="filtros-head">
+        <h2>Filtros</h2>
+        <button id="limpiar" class="link">Limpiar</button>
+      </div>
+      <label class="campo">Buscar tienda
+        <input id="f-buscar" type="search" placeholder="ID de tienda, p. ej. 00c47b" autocomplete="off">
+      </label>
+      <fieldset class="campo">
+        <legend>Categoría más frecuente <span class="hint">(por tickets)</span></legend>
+        <div id="f-agrupacion" class="checks"></div>
+      </fieldset>
+      <label class="campo">Tamaño de producto <span class="hint">(en esa categoría)</span> <select id="f-tprod"></select></label>
+      <label class="campo">Grupo <select id="f-subgrupo"></select></label>
+      <label class="campo">Baja rotación <select id="f-rot"></select></label>
+      <label class="campo">Zona <select id="f-zona"></select></label>
+      <label class="campo">Tamaño <select id="f-tamano"></select></label>
+      <label class="campo">Territorio <select id="f-territorio"></select></label>
+      <label class="campo">Canal <select id="f-canal"></select></label>
+      <label class="campo">Categoría con más tickets <span class="hint">(detalle)</span> <select id="f-catprin"></select></label>
+      <label class="campo">Categoría dentro de su top 3 <select id="f-t3cat"></select></label>
+      <label class="campo">Combinación de top 3 <span class="hint">(sin importar el orden)</span> <select id="f-t3"></select></label>
+      <label class="campo">Categoría distintiva <span class="hint">(vende más que el promedio)</span> <select id="f-catdist"></select></label>
+      <label class="campo">Categoría sugerida <select id="f-catsug"></select></label>
+      <div id="f-producto-wrap" class="chip-wrap" hidden>
+        <span class="chip">Producto: <b id="f-producto-txt"></b> <button id="f-producto-x" aria-label="Quitar filtro de producto">×</button></span>
+      </div>
+      <p class="contador"><b id="n-filtradas">0</b> de <span id="n-total">0</span> tiendas</p>
+    </aside>
+
+    <div class="red-wrap">
+      <canvas id="red" aria-label="Red de agrupaciones y tiendas. Cada punto es una tienda; haz clic para ver sus sugerencias."></canvas>
+      <div class="zoom">
+        <button id="z-mas" aria-label="Acercar">+</button>
+        <button id="z-menos" aria-label="Alejar">−</button>
+        <button id="z-reset" aria-label="Ver todo">⤢</button>
+      </div>
+      <p class="ayuda muted">Arrastra para moverte · rueda para hacer zoom · clic en un punto (tienda) para ver sus 3 sugerencias y sus 30 vecinos · clic en el nombre de una zona para ver su perfil · tiendas cercanas se parecen · color = categoría más frecuente</p>
+      <div id="tooltip" class="tooltip" hidden></div>
+    </div>
+
+    <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Cambiar el ancho del panel de información" tabindex="0" title="Arrastra para cambiar el ancho (doble clic: ancho normal)"></div>
+    <aside class="panel" id="panel">
+      <div id="detalle" class="detalle">
+        <div class="vacio">
+          <h2>Elige una tienda</h2>
+          <p class="muted">Haz clic en un punto de la red, o en una tienda de la lista, para ver sus 3 productos sugeridos y por qué.</p>
+        </div>
+      </div>
+      <div class="lista-wrap">
+        <h3>Tiendas filtradas</h3>
+        <ul id="lista" class="lista"></ul>
+        <p id="lista-mas" class="muted small"></p>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ============ RENDIMIENTO ============ -->
+  <section id="tab-rendimiento" class="tab-panel">
+    <div class="perf">
+      <div class="kpis" id="kpis"></div>
+
+      <article class="card ancho">
+        <div class="card-head">
+          <div>
+            <h2>¿Qué porcentaje de las 3 sugerencias se vendió después?</h2>
+            <p class="muted">Diciembre 2025, tiendas que el modelo no vio al entrenar. Cuanto más alto, mejor.</p>
+          </div>
+          <div class="seg" id="seg-metrica" role="group" aria-label="Métrica">
+            <button data-m="precision3" aria-pressed="true">Precision@3</button>
+            <button data-m="hitrate3" aria-pressed="false">Hit Rate@3</button>
+            <button data-m="recall3" aria-pressed="false">Recall@3</button>
+          </div>
+        </div>
+        <p id="metrica-def" class="def"></p>
+        <div id="ch-metodos" class="chart"></div>
+        <details class="tabla-det"><summary>Ver tabla de métricas</summary><div id="tb-metodos"></div></details>
+      </article>
+
+      <article class="card ancho">
+        <h2>Mejoras de precisión del KNN</h2>
+        <p class="muted">Cada fila agrega un cambio y mide Precision@3 en la validación interna (2 ventanas, sin diciembre). Las últimas filas son ideas que se probaron y no ayudaron.</p>
+        <div id="ch-mej" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>Diferencias contra otras referencias</h2>
+        <p class="muted">Puntos porcentuales de Precision@3 e intervalo de confianza 97.5%. Si la barra no cruza el 0, la diferencia es sostenida.</p>
+        <div id="ch-contrastes" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>¿Cuántas agrupaciones conviene usar?</h2>
+        <p class="muted">Precision@3 en la validación interna (sin diciembre) según dónde se buscan los vecinos. Más grupos no siempre ayuda: con grupos chicos se pierden vecinos parecidos.</p>
+        <div id="ch-agrup" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>Productos con baja rotación</h2>
+        <p class="muted" id="rot-resumen"></p>
+        <div id="ch-rot" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>¿Depende del número de vecinos?</h2>
+        <p class="muted">Precision@3 de KNN con 5 a 80 vecinos, sin volver a elegir la configuración.</p>
+        <div id="ch-k" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>Efecto del sell-in previo</h2>
+        <p class="muted">Aciertos según si Arca ya había surtido el producto a la tienda antes del corte.</p>
+        <div id="ch-sellin" class="chart"></div>
+      </article>
+
+      <article class="card ancho">
+        <h2>Categorías más sugeridas</h2>
+        <p class="muted">Participación de cada categoría en las sugerencias de todas las tiendas.</p>
+        <div id="ch-cats" class="chart"></div>
+      </article>
+
+      <article class="card texto" id="hallazgos"></article>
+      <article class="card texto" id="sugerencias"></article>
+    </div>
+  </section>
+
+</main>
+
+<script src="data/datos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

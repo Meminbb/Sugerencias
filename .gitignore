@@ -1,0 +1,20 @@
+# Resultados de cada ejecución del notebook (CSV, gráficas, Excel; cientos de MB). Se regeneran al correrlo.
+ejecuciones/
+
+# Configuración local de Claude Code
+.claude/
+
+# Datos fuente: los parquet de Silver viven fuera del repo (../silver); por si alguien los copia aquí
+silver/
+*.parquet
+
+# Python / Jupyter
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
