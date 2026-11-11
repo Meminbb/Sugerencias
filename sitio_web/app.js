@@ -73,13 +73,14 @@ $('#subtitulo').textContent = `${fmtInt(tiendas.length)} tiendas · ${m.metodo_e
 $('#n-total').textContent = fmtInt(tiendas.length);
 
 /* ---------------- pestañas ---------------- */
-const TABS = ['red', 'rendimiento'];
+const TABS = ['red', 'hallazgos', 'rendimiento'];
 function mostrarTab(nombre) {
   if (!TABS.includes(nombre)) nombre = 'red';
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === nombre));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + nombre));
   if (nombre === 'red') { redimensionar(); }
   if (nombre === 'rendimiento') dibujarRendimiento();
+  if (nombre === 'hallazgos') dibujarHallazgos();
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
   history.replaceState(null, '', '#' + b.dataset.tab); mostrarTab(b.dataset.tab);
@@ -141,6 +142,8 @@ function redimensionar() {
   if (!vistaManual) ajustarVista();   // hasta que el usuario mueva la vista, se reencuadra al cambiar el tamaño
   pedirDibujo();
 }
+// Alto que ocupa la barra de filtros transparente sobre la red (para no encuadrar tiendas debajo de ella)
+const altoBarra = () => { const b = $('#barra-filtros'); return b && getComputedStyle(b).position === 'absolute' ? b.offsetTop + b.offsetHeight : 0; };
 function ajustarVista(objetivos) {
   // vista completa: incluye el margen de los encabezados de zona (izquierda) y tamaño (arriba)
   const pts = objetivos && objetivos.length ? objetivos : [...tiendas, ...PANELES.map(p => ({ x: etiquetaPanel(p).x, y: etiquetaPanel(p).y - 24 }))];
@@ -148,10 +151,11 @@ function ajustarVista(objetivos) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   pts.forEach(t => { x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y); x1 = Math.max(x1, t.x); y1 = Math.max(y1, t.y); });
   const pad = objetivos ? 80 : 46;
-  const s = Math.min((W - pad * 2) / Math.max(x1 - x0, 1), (H - pad * 2) / Math.max(y1 - y0, 1));
+  const top = altoBarra(), Hu = Math.max(H - top, 120);
+  const s = Math.min((W - pad * 2) / Math.max(x1 - x0, 1), (Hu - pad * 2) / Math.max(y1 - y0, 1));
   vista.s = Math.min(Math.max(s, 0.2), 6);
   vista.tx = W / 2 - vista.s * (x0 + x1) / 2;
-  vista.ty = H / 2 - vista.s * (y0 + y1) / 2;
+  vista.ty = top + Hu / 2 - vista.s * (y0 + y1) / 2;
   pedirDibujo();
 }
 function pedirDibujo() { if (!programado) { programado = true; requestAnimationFrame(dibujar); } }
@@ -422,6 +426,12 @@ Object.entries(mapa).forEach(([id, k]) => $('#' + id).addEventListener('change',
   filtro[k] = e.target.value; aplicarFiltros();
   if (['sub', 'zona', 'tam', 'tprod'].includes(k)) { const v = tiendas.filter(t => t.vis); ajustarVista(v.length ? v : null); }
 }));
+$('#bf-mas').onclick = () => {
+  const ex = $('#bf-extra'), abrir = ex.hidden;
+  ex.hidden = !abrir; $('#bf-mas').setAttribute('aria-expanded', String(abrir));
+  $('#bf-mas').innerHTML = (abrir ? 'Menos filtros' : 'Más filtros') + ` <span aria-hidden="true">${abrir ? '▴' : '▾'}</span>`;
+  if (!vistaManual) ajustarVista();
+};
 $('#f-buscar').addEventListener('input', e => { filtro.buscar = e.target.value.trim().toLowerCase(); aplicarFiltros(); });
 $('#f-producto-x').onclick = () => { filtro.sku = ''; filtro.ids = null; aplicarFiltros(); };
 $('#limpiar').onclick = () => {
@@ -968,7 +978,94 @@ $('#seg-metrica').addEventListener('click', e => {
   document.querySelectorAll('#seg-metrica button').forEach(x => x.setAttribute('aria-pressed', x === b));
   chMetodos();
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { pedirDibujo(); if (rendimientoListo) dibujarRendimiento(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { pedirDibujo(); if (rendimientoListo) dibujarRendimiento(); if (hallazgosListo) dibujarHallazgos(); });
+
+/* =====================================================================
+   HALLAZGOS DE VENTAS (notebook 6h): los 6 con más diferencia en ingresos
+   ===================================================================== */
+const HV = D.hallazgos_ventas;
+let hallazgosListo = false;
+const fmtMon = v => v === null || v === undefined ? '—' : Math.abs(v) >= 1e6 ? `$${fmt(v / 1e6, 1)} M` : Math.abs(v) >= 1e4 ? `$${fmtInt(Math.round(v / 1e3))} mil` : `$${fmtInt(Math.round(v))}`;
+const CORTO_H = { sugerencias: 'Llevar las 3 sugerencias del KNN', baja_rotacion: 'Mover productos de baja rotación', categorias_faltantes: 'Categorías Arca que faltan',
+  participacion_refrescos: 'Competencia en refrescos', participacion_otras: 'Competencia en agua, jugos e isotónicos', caida_arca: 'Venta Arca en caída',
+  arca_bajo: 'Poco Arca en tiendas que venden normal', surtido_corto: 'Surtido Arca corto' };
+const cortoH = h => h.corto || CORTO_H[h.id] || h.titulo;
+const capCat = s => capital(s).replace(' rtd', ' RTD').replace('Isotonicos', 'Isotónicos');
+function chHallazgos(lista) {
+  const cont = $('#ch-hall'); cont.innerHTML = '';
+  const conEsp = lista.some(h => h.esperado !== null);
+  cont.insertAdjacentHTML('beforeend', `<div class="leg"><span><i style="background:${css('--m-knn-claro')}"></i>Potencial: si las tiendas afectadas llegaran a lo que venden sus pares</span>` +
+    (conEsp ? `<span><i style="background:${css('--m-knn')}"></i>Esperado con la tasa de acierto validada</span>` : '') + '</div>');
+  const W = 960, fila = 52, top = 6, izq = 330, der = 120, Hh = top + fila * lista.length + 26;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Potencial de venta semanal por hallazgo' }, cont);
+  const max = Math.max(...lista.map(h => h.potencial)) * 1.02, xs = v => izq + (W - izq - der) * v / max;
+  ticks(max, 4).forEach(v => { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 22, class: 'grid' }, svg); txt(svg, xs(v), Hh - 6, fmtMon(v), { 'text-anchor': 'middle' }); });
+  lista.forEach((h, i) => {
+    const y = top + i * fila, bh = 22, yb = y + (fila - bh) / 2 - 4;
+    txt(svg, 0, yb + 9, `${i + 1}. ${cortoH(h)}`, { class: 't-ink' });
+    txt(svg, 0, yb + 26, `${fmtInt(h.tiendas)} tiendas (${fmt(h.pct_tiendas, 0)}% del total)`);
+    barraH(svg, izq, yb, Math.max(xs(h.potencial) - izq, 1), bh, css('--m-knn-claro'));
+    if (h.esperado !== null) barraH(svg, izq, yb, Math.max(xs(h.esperado) - izq, 1), bh, css('--m-knn'));
+    txt(svg, xs(h.potencial) + 8, yb + 15, `${fmtMon(h.potencial)}/sem`, { class: 't-strong' });
+    const hit = el('rect', { x: 0, y, width: W, height: fila, class: 'hit' }, svg);
+    conTip(hit, `<b>${esc(h.titulo)}</b><br>${fmtInt(h.tiendas)} tiendas (${fmt(h.pct_tiendas, 1)}%)<br>Potencial: ${fmtMon(h.potencial)} por semana (${fmt(h.pct_venta_arca, 1)}% de la venta Arca)` +
+      (h.esperado !== null ? `<br>Esperado: ${fmtMon(h.esperado)} por semana` : '') + '<br>clic para ir al detalle');
+    hit.style.cursor = 'pointer';
+    hit.addEventListener('click', () => document.getElementById('h-' + h.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  });
+  el('line', { x1: izq, x2: izq, y1: top, y2: Hh - 22, class: 'axis' }, svg);
+}
+function tarjetaHallazgo(h, i) {
+  const maxZ = Math.max(...h.por_zona.map(z => z.potencial), 1);
+  const zonas = h.por_zona.filter(z => z.tiendas > 0).sort((a, b) => b.potencial - a.potencial).map(z => `
+    <div class="h-barra"><span class="h-et">${esc(z.zona === 'Sin zona' ? z.zona : capital(z.zona))}</span>
+      <span class="barra"><i style="width:${100 * z.potencial / maxZ}%"></i></span>
+      <span class="h-val">${fmtMon(z.potencial)} <span class="muted">· ${fmtInt(z.tiendas)}</span></span></div>`).join('');
+  const top = (h.top || []).map(x => `<li><span>${esc(x.producto || capCat(x.categoria || ''))}</span><span class="muted">${fmtInt(x.tiendas)} tiendas · ${fmtMon(x.potencial)}/sem</span></li>`).join('');
+  const topTit = h.top && h.top.length ? (h.top[0].sku ? 'Productos con más potencial' : 'Por categoría') : '';
+  return `<article class="card h-card" id="h-${esc(h.id)}">
+    <div class="h-head"><span class="h-num">${i + 1}</span><h2>${esc(h.titulo)}</h2></div>
+    <p class="h-que">${esc(h.que)}</p>
+    <div class="h-stats">
+      <div><b>${fmtInt(h.tiendas)}</b><span>tiendas afectadas (${fmt(h.pct_tiendas, 0)}%)</span></div>
+      <div><b>${fmtMon(h.potencial)}</b><span>potencial por semana (${fmt(h.pct_venta_arca, 1)}% de la venta Arca)</span></div>
+      ${h.esperado !== null ? `<div><b>${fmtMon(h.esperado)}</b><span>esperado por semana con la tasa validada</span></div>`
+        : `<div><b>${fmtMon(h.por_tienda)}</b><span>por tienda afectada (mediana, por semana)</span></div>`}
+    </div>
+    <h3>Potencial por zona <span class="muted">· tiendas</span></h3>${zonas}
+    ${top ? `<h3 style="margin-top:10px">${topTit}</h3><ul class="h-top">${top}</ul>` : ''}
+    <p class="h-accion"><b>Qué hacer:</b> ${esc(h.accion)}</p>
+    <details class="tabla-det"><summary>Cómo se calculó</summary><p class="muted small">${esc(h.calculo)}</p></details>
+  </article>`;
+}
+function dibujarHallazgos() {
+  if (!HV) {
+    $('#h-intro').textContent = 'No hay hallazgos en data/datos.js: ejecuta el notebook (secciones 6h y 7.6) para generarlos.'; return;
+  }
+  const c = HV.contexto, lista = HV.lista.slice(0, 6);
+  if (!hallazgosListo) {
+    const masExt = [...lista].sort((a, b) => b.tiendas - a.tiendas).find(h => h.id !== 'sugerencias') || lista[0];
+    $('#h-kpis').innerHTML = [
+      [fmtMon(c.venta_arca_semanal), `venta Arca por semana en ${fmtInt(c.tiendas_activas)} tiendas activas (referencia, ${c.semanas} semanas al ${c.corte})`],
+      [fmtMon(lista[0].potencial), `mayor potencial semanal (${cortoH(lista[0]).replace(/^\w/, c => c.toLowerCase())})`],
+      [`${fmtInt(masExt.tiendas)}`, `tiendas afectadas en el hallazgo más extendido (${cortoH(masExt).replace(/^\w/, c => c.toLowerCase())})`],
+      [fmtMon(Math.max(...lista.map(h => h.esperado || 0))), 'mayor ganancia esperada con una tasa de acierto ya validada'],
+    ].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${esc(l)}</div></div>`).join('');
+    $('#h-intro').textContent = `Cada tienda se compara con sus pares (${c.pares}; ${c.grupos_pares} grupos) usando el ingreso del sell-out de las ${c.semanas} semanas previas al corte. ` +
+      'Se evaluaron ' + HV.lista.length + ' hallazgos y se muestran los 6 con mayor potencial. Clic en una barra para ver su detalle.';
+    $('#h-cards').innerHTML = lista.map(tarjetaHallazgo).join('');
+    const resto = HV.lista.slice(6);
+    $('#h-notas').innerHTML = `<h2>Cómo leer estas cifras</h2><ul>
+      <li><b>Potencial</b> es una cota superior: lo que se vendería si las tiendas afectadas llegaran a lo que logran sus pares. Muestra dónde está la diferencia, no garantiza el efecto.</li>
+      <li><b>Esperado</b> aplica una tasa ya validada con datos reales: la precisión del KNN mejorado en diciembre para las sugerencias y el % de destinos que vendieron el producto para la baja rotación.</li>
+      <li>Una misma tienda puede aparecer en varios hallazgos, así que <b>los potenciales no se suman</b>.</li>
+      <li>Montos en la moneda del sell-out (<code>total_revenue</code>), por semana.</li>
+      ${resto.length ? `<li>También se evaluaron y quedaron fuera por menor potencial: ${resto.map(h => `${esc(cortoH(h).replace(/^\w/, c => c.toLowerCase()))} (${fmtInt(h.tiendas)} tiendas, ${fmtMon(h.potencial)}/sem)`).join('; ')}.</li>` : ''}
+    </ul>`;
+    hallazgosListo = true;
+  }
+  chHallazgos(lista);
+}
 
 /* ---------------- panel derecho redimensionable ---------------- */
 {

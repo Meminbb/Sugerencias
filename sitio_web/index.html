@@ -14,6 +14,7 @@
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="red" aria-selected="true">Red de tiendas</button>
+    <button role="tab" data-tab="hallazgos" aria-selected="false">Hallazgos</button>
     <button role="tab" data-tab="rendimiento" aria-selected="false">Rendimiento</button>
   </nav>
 </header>
@@ -21,38 +22,43 @@
 <main>
   <!-- ============ RED ============ -->
   <section id="tab-red" class="tab-panel active">
-    <aside class="filtros">
-      <div class="filtros-head">
-        <h2>Filtros</h2>
-        <button id="limpiar" class="link">Limpiar</button>
-      </div>
-      <label class="campo">Buscar tienda
-        <input id="f-buscar" type="search" placeholder="ID de tienda, p. ej. 00c47b" autocomplete="off">
-      </label>
-      <div class="campo">
-        <label for="f-cat-input">Categoría más frecuente <span class="hint">(por tickets)</span></label>
-        <div class="combo">
-          <input id="f-cat-input" type="search" placeholder="Busca o elige una categoría…" autocomplete="off"
-                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-cat-lista">
-          <ul id="f-cat-lista" class="combo-lista" role="listbox" hidden></ul>
-        </div>
-        <div id="f-cat-chips" class="chips"></div>
-      </div>
-      <label class="campo">Tamaño de producto <span class="hint">(en esa categoría)</span> <select id="f-tprod"></select></label>
-      <label class="campo">Grupo <select id="f-subgrupo"></select></label>
-      <label class="campo">Tamaño <select id="f-tamano"></select></label>
-      <label class="campo">Territorio <select id="f-territorio"></select></label>
-      <label class="campo">Canal <select id="f-canal"></select></label>
-      <label class="campo">Categoría dentro de su top 3 <select id="f-t3cat"></select></label>
-      <label class="campo">Categoría distintiva <span class="hint">(vende más que el promedio)</span> <select id="f-catdist"></select></label>
-      <label class="campo">Categoría sugerida <select id="f-catsug"></select></label>
-      <div id="f-producto-wrap" class="chip-wrap" hidden>
-        <span class="chip">Producto: <b id="f-producto-txt"></b> <button id="f-producto-x" aria-label="Quitar filtro de producto">×</button></span>
-      </div>
-      <p class="contador"><b id="n-filtradas">0</b> de <span id="n-total">0</span> tiendas</p>
-    </aside>
 
     <div class="red-wrap">
+      <div class="barra-filtros" id="barra-filtros" role="search" aria-label="Filtros de tiendas">
+        <div class="bf-fila">
+          <label class="bf-campo bf-buscar"><span>Tienda</span>
+            <input id="f-buscar" type="search" placeholder="ID, p. ej. 00c47b" autocomplete="off"></label>
+          <div class="bf-campo bf-cat">
+            <label for="f-cat-input">Categoría más frecuente</label>
+            <div class="combo">
+              <input id="f-cat-input" type="search" placeholder="Busca o elige una categoría…" autocomplete="off"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-cat-lista">
+              <ul id="f-cat-lista" class="combo-lista" role="listbox" hidden></ul>
+            </div>
+          </div>
+          <label class="bf-campo"><span>Tamaño</span> <select id="f-tamano"></select></label>
+          <label class="bf-campo"><span>Territorio</span> <select id="f-territorio"></select></label>
+          <label class="bf-campo"><span>Canal</span> <select id="f-canal"></select></label>
+          <button type="button" class="bf-mas" id="bf-mas" aria-expanded="false" aria-controls="bf-extra">Más filtros <span aria-hidden="true">▾</span></button>
+          <div class="bf-fin">
+            <span class="contador"><b id="n-filtradas">0</b> de <span id="n-total">0</span> tiendas</span>
+            <button id="limpiar" class="link">Limpiar</button>
+          </div>
+        </div>
+        <div class="bf-fila bf-extra" id="bf-extra" hidden>
+          <label class="bf-campo"><span>Tamaño de producto</span> <select id="f-tprod"></select></label>
+          <label class="bf-campo bf-ancho"><span>Grupo</span> <select id="f-subgrupo"></select></label>
+          <label class="bf-campo"><span>Categoría en su top 3</span> <select id="f-t3cat"></select></label>
+          <label class="bf-campo"><span>Categoría distintiva</span> <select id="f-catdist"></select></label>
+          <label class="bf-campo"><span>Categoría sugerida</span> <select id="f-catsug"></select></label>
+        </div>
+        <div class="bf-chips">
+          <div id="f-cat-chips" class="chips"></div>
+          <div id="f-producto-wrap" class="chip-wrap" hidden>
+            <span class="chip">Producto: <b id="f-producto-txt"></b> <button id="f-producto-x" aria-label="Quitar filtro de producto">×</button></span>
+          </div>
+        </div>
+      </div>
       <canvas id="red" aria-label="Red de agrupaciones y tiendas. Cada punto es una tienda; haz clic para ver sus sugerencias."></canvas>
       <div class="zoom">
         <button id="z-mas" aria-label="Acercar">+</button>
@@ -75,6 +81,20 @@
         <div id="grupos" class="grupos"></div>
       </div>
     </aside>
+  </section>
+
+  <!-- ============ HALLAZGOS ============ -->
+  <section id="tab-hallazgos" class="tab-panel">
+    <div class="perf">
+      <div class="kpis" id="h-kpis"></div>
+      <article class="card ancho">
+        <h2>Los 6 hallazgos con más diferencia en ventas</h2>
+        <p class="muted" id="h-intro"></p>
+        <div id="ch-hall" class="chart"></div>
+      </article>
+      <div id="h-cards" class="h-cards"></div>
+      <article class="card ancho texto" id="h-notas"></article>
+    </div>
   </section>
 
   <!-- ============ RENDIMIENTO ============ -->
