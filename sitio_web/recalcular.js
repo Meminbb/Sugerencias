@@ -1,20 +1,29 @@
-/* «Recalcular red»: pide a servidor_red.py que ejecute Recalcular_red.ipynb.
+/* «Recalcular»: pide a servidor_red.py que calcule todo el sitio con una carpeta de datos
+   (Recalcular_red.ipynb, experimento_accuracy.py y exportar_sitio.py). Solo se recalcula con este botón.
+   Mientras calcula se puede navegar por todo el sitio: un indicador en el encabezado muestra el avance y, al terminar,
+   ofrece cargar los datos nuevos (si se está viendo el proceso, se cargan solos).
    - La red se va armando en el área principal: el notebook deja una instantánea por etapa (posición, color y tamaño de
      cada tienda) y aquí se anima con transiciones suaves, con el mismo acomodo que la red del sitio (un círculo por zona).
    - El panel derecho explica el proceso: etapa en curso, qué hace, cifras y tiempos.
    Si el sitio se abrió con doble clic (sin servidor), el panel explica cómo abrirlo con el servidor. */
 (() => {
 'use strict';
+// Los textos usan la configuración de la corrida anterior (data/datos.js) cuando existe.
+const CFG = (window.DATOS && window.DATOS.meta && window.DATOS.meta.configuracion) || {};
+const pct = v => v === undefined ? '' : ` (${Math.round(100 * v)}%)`;
 const ETAPAS = [
-  { id: '1', t: 'Tiendas y su mezcla de categorías', d: 'Se eligen las tiendas con al menos 7 de 8 semanas de ventas y se describe cada una por la proporción de productos que vende en cada categoría. Cada círculo es una zona; las tiendas parecidas quedan cerca.' },
+  { id: '1', t: 'Tiendas y su mezcla de categorías', d: 'Se eligen las tiendas con ventas casi todas las semanas del entrenamiento y se describe cada una por la proporción de productos que vende en cada categoría. Cada círculo es una zona; las tiendas parecidas quedan cerca.' },
   { id: '2', t: 'Qué tiene ya cada tienda', d: 'Se cruzan las ventas posteriores al corte y el sell-in reciente para no sugerir productos que la tienda ya tiene.' },
   { id: '3', t: 'Grupos por categoría × tamaño × zona', d: 'Cada tienda entra al grupo de la categoría con más tickets y la presentación que más vende. El color es la categoría de su grupo.' },
-  { id: '4', t: 'Perfil mixto y KNN mejorado', d: 'El perfil ahora suma qué productos Arca vende (70%) a su mezcla de categorías (30%), así que las tiendas se reacomodan. Entran las tiendas con historial que no estaban en la evaluación.' },
-  { id: '5', t: 'Vecinos de cada tienda', d: 'Cada tienda busca sus 30 tiendas más parecidas dentro de su zona. En rojo, los vecinos de la tienda más central de cada zona.' },
+  { id: '4', t: 'Perfil mixto y KNN mejorado', d: `El perfil suma qué productos Arca vende${pct(CFG.w_arca)} a su mezcla de categorías${pct(CFG.w_cat)}, así que las tiendas se reacomodan. Entran las tiendas con historial que no estaban en la evaluación.` },
+  { id: '5', t: 'Vecinos de cada tienda', d: `Cada tienda busca sus ${CFG.k ? CFG.k + ' ' : ''}tiendas más parecidas dentro de su zona. En rojo, los vecinos de la tienda más central de cada zona.` },
   { id: '6', t: '3 sugerencias por tienda', d: 'Productos Arca que venden sus vecinos y la tienda aún no tiene. Punto más grande = sugerencia más respaldada. Se suman las tiendas sin zona y sin historial.' },
   { id: '7', t: 'Baja rotación y destinos', d: 'Productos que una tienda vende a menos de la mitad del ritmo de su grupo y a qué tiendas de su territorio conviene moverlos.' },
-  { id: 'final', t: 'Escribir el sitio', d: 'Se guarda la red nueva en data/datos.js. Las pestañas Hallazgos y Rendimiento se conservan.' },
+  { id: 'final', t: 'Escribir la red', d: 'Se guarda la red nueva en data/datos.js.' },
+  { id: 'acc', t: 'Modelo nuevo y los 3 accuracies', d: 'Se entrena el modelo de gradient boosting con dos cortes de validación y se mide en las últimas semanas de los datos: todo el catálogo, productos que aún no vende y nuevos de verdad. Toma unos minutos.' },
+  { id: 'sitio', t: 'Ganancias, hallazgos y datos del sitio', d: 'Se calcula la ganancia esperada de cada cambio sugerido, los hallazgos de ventas y se escriben data/accuracy.js, data/ganancias.js y data/manifest.json.' },
 ];
+const N_RED = ETAPAS.findIndex(e => e.id === 'final');
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -33,12 +42,20 @@ const proc = document.createElement('div'); proc.className = 'rc-proceso'; proc.
 const ctx = lienzo.getContext('2d');
 
 let servidor = false, defecto = '', sondeo = null, modo = 'normal';
-function entrar() {
-  $('.tabs button[data-tab="red"]')?.click();
+// Indicador global (encabezado): avance del cálculo visible desde cualquier pestaña
+const chipG = document.createElement('button'); chipG.type = 'button'; chipG.className = 'rc-global'; chipG.hidden = true;
+btn.insertAdjacentElement('beforebegin', chipG);
+let alTerminar = null;
+chipG.onclick = () => { if (alTerminar) return alTerminar(); entrar(); };
+const viendoProceso = () => $('#tab-red').classList.contains('active') && !proc.hidden;
+function entrar(irRed = true) {
+  if (irRed) $('.tabs button[data-tab="red"]')?.click();
   panel.classList.add('rc-on'); proc.hidden = false; btn.classList.add('en-uso');
+  if (modo === 'corriendo') { wrap.classList.add('rc-on'); lienzo.hidden = false; cinta.hidden = false; medir(); }
 }
 function salir() {
-  clearInterval(sondeo); sondeo = null; modo = 'normal'; anim.activo = false;
+  if (modo !== 'corriendo') { clearInterval(sondeo); sondeo = null; modo = 'normal'; chipG.hidden = true; }
+  anim.activo = false;
   panel.classList.remove('rc-on'); wrap.classList.remove('rc-on'); proc.hidden = true; lienzo.hidden = true; cinta.hidden = true;
   btn.classList.remove('en-uso');
 }
@@ -257,7 +274,7 @@ new ResizeObserver(() => { if (!lienzo.hidden) medir(); }).observe(wrap);
 
 function pintarCinta(snap) {
   const i = ETAPAS.findIndex(e => e.id === String(snap.etapa));
-  cinta.innerHTML = `<div class="rc-pastilla"><span class="rc-giro"></span><b>${i >= 0 ? (snap.etapa === 'final' ? 'Final' : `Etapa ${snap.etapa} de 7`) : ''}</b> · ${esc(snap.titulo)}</div>` +
+  cinta.innerHTML = `<div class="rc-pastilla"><span class="rc-giro"></span><b>${i >= 0 ? (snap.etapa === 'final' ? 'Red lista' : `Etapa ${snap.etapa} de ${N_RED}`) : ''}</b> · ${esc(snap.titulo)}</div>` +
     (leyenda.length ? `<div class="rc-leyenda">${leyenda.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>` : '');
 }
 
@@ -266,7 +283,7 @@ function pintarCinta(snap) {
    ===================================================================== */
 function sinServidor() {
   modo = 'form'; entrar();
-  proc.innerHTML = `<div class="rc-cab"><h2>Recalcular la red</h2><button class="link" data-x>Cerrar</button></div>
+  proc.innerHTML = `<div class="rc-cab"><h2>Recalcular el sitio</h2><button class="link" data-x>Cerrar</button></div>
     <p>Para recalcular desde aquí, el sitio debe abrirse con su servidor local (abierto con doble clic no puede ejecutar Python).</p>
     <p>En una terminal, dentro de la carpeta <b>Sugerencias</b>:</p><pre class="rc-cmd">python servidor_red.py</pre>
     <p class="muted">Se abre el sitio en http://127.0.0.1:8765 con el botón activo. También puedes correr <b>Recalcular_red.ipynb</b> directamente.</p>`;
@@ -275,14 +292,14 @@ function sinServidor() {
 
 function formulario(msg) {
   modo = 'form'; entrar();
-  proc.innerHTML = `<div class="rc-cab"><h2>Recalcular la red</h2><button class="link" data-x>Cerrar</button></div>
-    <p class="muted">Se ejecuta <b>Recalcular_red.ipynb</b>: solo lo que necesita la red (~1 minuto). Verás cómo se arma la red aquí al lado y cada paso del proceso en este panel.</p>
+  proc.innerHTML = `<div class="rc-cab"><h2>Recalcular el sitio</h2><button class="link" data-x>Cerrar</button></div>
+    <p class="muted">Se calcula todo con la carpeta elegida: la red (<b>Recalcular_red.ipynb</b>), el modelo y los accuracies (<b>experimento_accuracy.py</b>) y las ganancias y hallazgos (<b>exportar_sitio.py</b>). Verás cómo se arma la red aquí al lado y cada paso en este panel.</p>
     <label class="rc-campo"><span>Carpeta con los parquet de Silver</span>
       <input id="rc-carpeta" type="text" placeholder="${esc(defecto)}" autocomplete="off" spellcheck="false"></label>
     <div class="rc-fila"><button class="rc-sec" id="rc-elegir">Elegir carpeta…</button><button class="link" id="rc-defecto">Usar la de siempre</button></div>
-    <p id="rc-msg" class="rc-msg">${esc(msg || 'Vacío = la carpeta de siempre (../silver).')}</p>
-    <button class="rc-prim rc-ancho" id="rc-ir">↻ Recalcular red</button>
-    <p class="rc-nota-pie muted">Hallazgos y Rendimiento no se recalculan aquí (se conservan); para eso corre el notebook principal.</p>`;
+    <p id="rc-msg" class="rc-msg">${esc(msg || `Vacío = la carpeta actual (${defecto}).`)}</p>
+    <button class="rc-prim rc-ancho" id="rc-ir">↻ Recalcular todo</button>
+`;
   proc.querySelector('[data-x]').onclick = salir;
   const inp = $('#rc-carpeta', proc), msgEl = $('#rc-msg', proc);
   const pinta = r => { msgEl.textContent = r.mensaje + (r.silver ? ` · ${r.silver}` : ''); msgEl.className = 'rc-msg ' + (r.ok ? 'ok' : 'mal'); };
@@ -310,17 +327,18 @@ function formulario(msg) {
 const vistoEn = {};          // segundo en que se vio empezar cada etapa (para mostrar su duración)
 let ultimaEtapa = null;
 function empezar(retomar = false) {
-  modo = 'corriendo'; entrar();
+  modo = 'corriendo'; entrar(!retomar); alTerminar = null;
   wrap.classList.add('rc-on'); lienzo.hidden = false; cinta.hidden = false;
   if (!retomar) { nodos.clear(); hubs = new Map(); paneles = []; lineas = { tenues: [], fuertes: [], flechas: [] }; lineasViejas = null; cola = []; ultimaPedida = 0; actual = null; }
   Object.keys(vistoEn).forEach(k => delete vistoEn[k]); ultimaEtapa = null;
   cinta.innerHTML = '<div class="rc-pastilla"><span class="rc-giro"></span><b>Arrancando el notebook…</b></div>';
-  proc.innerHTML = `<div class="rc-cab"><h2>Recalculando la red</h2><span class="rc-chip" id="rc-chip">En curso</span></div>
+  proc.innerHTML = `<div class="rc-cab"><h2>Calculando el sitio</h2><span class="rc-chip" id="rc-chip">En curso</span></div>
     <dl class="rc-info" id="rc-info"><dt>Datos</dt><dd class="muted">leyendo…</dd></dl>
     <div class="rc-barra"><i id="rc-barra"></i></div>
     <ol class="rc-pasos" id="rc-pasos">${ETAPAS.map((e, i) => `<li data-e="${e.id}"><span class="rc-num">${i + 1}</span><div class="rc-paso"><div class="rc-titulo"><b>${esc(e.t)}</b><span class="rc-dur"></span></div>
       <p class="rc-desc">${esc(e.d)}</p><p class="rc-dato"></p></div></li>`).join('')}</ol>
-    <div class="rc-pie"><span id="rc-tiempo" class="muted">0 s</span><button class="rc-sec" id="rc-cancelar">Cancelar</button></div>`;
+    <div class="rc-pie"><span id="rc-tiempo" class="muted">0 s</span><span><button class="link" id="rc-ocultar">Seguir navegando</button> <button class="rc-sec" id="rc-cancelar">Cancelar</button></span></div>`;
+  $('#rc-ocultar', proc).onclick = () => { salir(); $('.tabs button[data-tab="inicio"]')?.click(); };
   $('#rc-cancelar', proc).onclick = e => { e.target.disabled = true; e.target.textContent = 'Cancelando…'; api('cancelar', {}).catch(() => {}); };
   medir();
   clearInterval(sondeo); sondeo = setInterval(sondear, 500); sondear(retomar);
@@ -363,34 +381,49 @@ function pintarProceso(e) {
   if (id && pos >= 0 && e.nota) { const d = proc.querySelector(`li[data-e="${id}"] .rc-dato`); if (d) d.textContent = e.nota; }
   const avance = listo ? 100 : pos < 0 ? 3 : Math.round(100 * (pos + (e.titulo && !e.titulo.endsWith('…') ? 1 : 0.5)) / ETAPAS.length);
   $('#rc-barra', proc).style.width = avance + '%';
+  chipG.hidden = false; chipG.className = 'rc-global';
+  chipG.innerHTML = `<span class="rc-giro"></span> Calculando · ${avance}% <span class="muted">· ${esc(pos >= 0 ? ETAPAS[pos].t : 'arrancando')}</span>`;
+  chipG.title = 'Ver el proceso';
   $('#rc-tiempo', proc).textContent = `${Math.round(e.segundos ?? 0)} s`;
   if (e.estado === 'corriendo' || e.estado === 'cancelando') return;
   clearInterval(sondeo); sondeo = null;
   const chip = $('#rc-chip', proc), pie = $('.rc-pie', proc);
   if (listo) {
     chip.textContent = 'Listo'; chip.className = 'rc-chip ok';
-    pie.innerHTML = `<span class="rc-ok"><b>Red recalculada en ${Math.round(e.segundos)} s.</b> Cargando la red nueva…</span>`;
-    // se espera a que termine la última animación y se recarga el sitio con el nuevo datos.js
-    const espera = () => { if (cola.length || performance.now() < finAnim + 900) return setTimeout(espera, 200); modo = 'fin'; location.reload(); };
-    espera();
+    modo = 'fin';
+    if (viendoProceso()) {
+      pie.innerHTML = `<span class="rc-ok"><b>Sitio recalculado en ${Math.round(e.segundos)} s.</b> Cargando los datos nuevos…</span>`;
+      // se espera a que termine la última animación y se recarga el sitio con los datos nuevos
+      const espera = () => { if (cola.length || performance.now() < finAnim + 900) return setTimeout(espera, 200); location.reload(); };
+      espera();
+    } else {   // el usuario está en otra pestaña: no se le interrumpe, se ofrece cargar
+      pie.innerHTML = `<span class="rc-ok"><b>Sitio recalculado en ${Math.round(e.segundos)} s.</b></span><button class="rc-prim" id="rc-cargar">Cargar datos nuevos</button>`;
+      $('#rc-cargar', proc).onclick = () => location.reload();
+      chipG.hidden = false; chipG.className = 'rc-global ok'; chipG.innerHTML = '✓ Datos nuevos listos · <b>Cargar</b>'; chipG.title = 'Recarga el sitio con los datos nuevos';
+      alTerminar = () => location.reload();
+    }
   } else {
     modo = 'fin';
+    chipG.hidden = false; chipG.className = 'rc-global mal'; chipG.textContent = e.estado === 'cancelado' ? 'Cálculo cancelado' : 'El cálculo falló · ver detalle';
+    alTerminar = null;
     chip.textContent = e.estado === 'cancelado' ? 'Cancelado' : 'Error'; chip.className = 'rc-chip mal';
     pie.innerHTML = `<span>${e.estado === 'cancelado' ? 'Recálculo cancelado. El sitio no cambió.' : `<b class="rc-mal">Error:</b> ${esc(e.error)}<br>El sitio no cambió.`}</span>
       <button class="rc-sec" id="rc-volver">Volver a la red</button>`;
-    $('#rc-volver', proc).onclick = salir;
-    cinta.innerHTML = `<div class="rc-pastilla mal"><b>${e.estado === 'cancelado' ? 'Cancelado' : 'Error'}</b> · la red del sitio no cambió</div>`;
+    $('#rc-volver', proc).onclick = () => { modo = 'normal'; salir(); chipG.hidden = true; };
+    cinta.innerHTML = `<div class="rc-pastilla mal"><b>${e.estado === 'cancelado' ? 'Cancelado' : 'Error'}</b> · ${e.paso ? 'parte del sitio pudo actualizarse; vuelve a calcular' : 'el sitio no cambió'}</div>`;
   }
 }
 
 /* ---------------- arranque ---------------- */
 btn.onclick = () => {
-  if (modo === 'corriendo') { entrar(); return; }
-  if (modo === 'form') { salir(); return; }
+  if (modo === 'corriendo' || modo === 'fin') { entrar(); return; }
+  if (modo === 'form' && viendoProceso()) { salir(); return; }
   if (!servidor) sinServidor(); else formulario();
 };
 api('estado').then(e => {
   servidor = true; defecto = e.defecto || ''; btn.classList.add('activo');
-  if (e.estado === 'corriendo' || e.estado === 'cancelando') empezar(true);   // se recargó la página a media corrida
+  if (e.estado === 'corriendo' || e.estado === 'cancelando') { empezar(true); salir(); }   // se recargó a media corrida: avance en el encabezado
+  else if (e.faltan && e.faltan.length) { chipG.hidden = false; chipG.className = 'rc-global mal'; chipG.textContent = 'Faltan datos · presiona Recalcular'; alTerminar = () => btn.click(); }
+  else if (e.al_dia === false) { chipG.hidden = false; chipG.className = 'rc-global'; chipG.textContent = 'Los datos cambiaron · Recalcular'; alTerminar = () => btn.click(); }
 }).catch(() => { btn.title = 'Abre el sitio con «python servidor_red.py» para recalcular'; });
 })();

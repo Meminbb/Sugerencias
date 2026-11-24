@@ -4,10 +4,14 @@ Fase A: el modelo sugiere productos SIN importar si la tienda ya los tiene (todo
         Se mide Precision@3 contra lo que la tienda vendió en la ventana de prueba.
 Fase B: con lo aprendido en A, se sugieren SOLO productos que la tienda aún no vende (la métrica del notebook).
 
-Protocolo (igual que el notebook): decisiones con validación interna (entrenar el modelo con el corte 27/10 y
-validar con el corte 10/11); diciembre (01/12–22/12) solo se mira al final con el modelo reentrenado en ambos cortes.
-Uso:  python experimento_accuracy.py   (lee ../silver, escribe ejecuciones/accuracy_<fecha>/)
+Las fechas salen de los datos (misma regla que Recalcular_red.ipynb): las últimas 4 semanas completas son la prueba,
+las 8 anteriores el entrenamiento; la validación interna usa dos cortes previos (corte − 4 y corte − 2 semanas, 2 semanas
+de etiqueta cada uno). Las decisiones se toman con la validación; la prueba solo se mira al final con el modelo reentrenado.
+Uso:  python experimento_accuracy.py [--datos CARPETA] [--salida CARPETA]
+      (por defecto ../silver; escribe ejecuciones/accuracy_<fecha>/ e imprime la ruta en la última línea)
 """
+import argparse
+from datetime import timedelta
 from pathlib import Path
 from datetime import datetime
 import json, time
@@ -18,24 +22,42 @@ T0 = time.time()
 def log(*a): print(f'{time.time()-T0:7.1f}s', *a, flush=True)
 
 NB = Path(__file__).resolve().parent
-SILVER = NB.parent / 'silver'
-OUT = NB / 'ejecuciones' / ('accuracy_' + datetime.now().strftime('%Y%m%d_%H%M%S'))
-OUT.mkdir(parents=True)
+ap = argparse.ArgumentParser(); ap.add_argument('--datos', default=str(NB.parent / 'silver')); ap.add_argument('--salida', default=None)
+ARGS = ap.parse_args()
+_c = Path(ARGS.datos); SILVER = next((x for x in [_c, _c / 'silver'] if (x / 'tiendas.parquet').exists()), None)
+assert SILVER is not None, f'No encontré tiendas.parquet en {_c}'
+OUT = Path(ARGS.salida) if ARGS.salida else NB / 'ejecuciones' / ('accuracy_' + datetime.now().strftime('%Y%m%d_%H%M%S'))
+OUT.mkdir(parents=True, exist_ok=True)
+HAY_SI = (SILVER / 'sellin_semanal.parquet').exists()
 
 con = duckdb.connect()
 con.execute("SET threads=4; SET memory_limit='4GB'")
-for a, n in [('so', 'sellout_semanal'), ('dim', 'tiendas'), ('prod', 'productos_sellout'), ('si', 'sellin_semanal')]:
-    con.execute(f"CREATE VIEW {a} AS SELECT * FROM read_parquet('{(SILVER/(n+'.parquet')).as_posix()}')")
+for a, n in [('so', 'sellout_semanal'), ('dim', 'tiendas'), ('prod', 'productos_sellout')] + ([('si', 'sellin_semanal')] if HAY_SI else []):
+    con.execute(f"CREATE VIEW {a} AS SELECT * FROM read_parquet('{(SILVER/(n+'.parquet')).as_posix().replace(chr(39), chr(39)*2)}')")
 con.execute("CREATE TABLE cat AS SELECT sku_id,is_ac,coalesce(nullif(trim(category),''),'[Sin dato]') category FROM prod")
 # Sell-in por tienda (customer_id = tiendas.ac_id), solo Arca, positivo
-con.execute("""CREATE TABLE si_st AS SELECT DISTINCT d.store_id, CAST(s.sku_id AS VARCHAR) sku_id, s.year_week
-  FROM si s JOIN dim d ON s.customer_id=d.ac_id WHERE s.dup_rank=1 AND s.total_bottles>0 AND s.sku_id IS NOT NULL""")
+if HAY_SI:
+    con.execute("""CREATE TABLE si_st AS SELECT DISTINCT d.store_id, CAST(s.sku_id AS VARCHAR) sku_id, s.year_week
+      FROM si s JOIN dim d ON s.customer_id=d.ac_id WHERE s.dup_rank=1 AND s.total_bottles>0 AND s.sku_id IS NOT NULL""")
+else:   # sin sell-in: tabla vacía (las variables de sell-in quedan en cero)
+    con.execute("CREATE TABLE si_st (store_id VARCHAR, sku_id VARCHAR, year_week DATE)")
 con.execute("""CREATE TABLE so_ac AS SELECT DISTINCT s.store_id,s.sku_id,s.year_week FROM so s JOIN cat c USING(sku_id)
   WHERE s.dup_rank=1 AND s.total_volume>0 AND c.is_ac AND s.store_id IS NOT NULL""")
 log('tablas base listas')
 
-WIN0 = '2025-10-06'          # inicio de la ventana de entrenamiento del protocolo (8 semanas)
-HIST0 = '2024-12-30'         # primer dato disponible: historia larga (antes de la ventana)
+# ---------------------------------------------------------------- calendario desde los datos (regla de Recalcular_red.ipynb)
+sem = con.execute("SELECT year_week w,count(DISTINCT store_id) n FROM so WHERE store_id IS NOT NULL AND year_week IS NOT NULL GROUP BY 1 ORDER BY 1").df()
+sem['w'] = pd.to_datetime(sem.w); completas = sem.copy()
+while len(completas) > 9 and completas.n.iloc[-1] < 0.95 * completas.n.iloc[-9:-1].median(): completas = completas.iloc[:-1]   # última semana a medias
+assert len(completas) >= 16, f'Se necesitan al menos 16 semanas completas; hay {len(completas)}.'
+_d = lambda t: t.date().isoformat()
+_C = completas.w.iloc[-1] - timedelta(weeks=4)
+CORTE = _d(_C)
+WIN0 = _d(_C - timedelta(weeks=7))            # inicio de la ventana de entrenamiento (8 semanas)
+HIST0 = _d(sem.w.min())                       # primer dato disponible: historia larga (antes de la ventana)
+TEST = (_d(_C + timedelta(weeks=1)), _d(_C + timedelta(weeks=4)))
+NSEM_WIN = 8
+log(f'calendario: historia {HIST0} · entrenamiento {WIN0} → {CORTE} · prueba {TEST[0]} → {TEST[1]} · sell-in: {"sí" if HAY_SI else "no"}')
 
 # ---------------------------------------------------------------- réplica de prepare() del notebook
 def prepare(end, min_train, support=3):
@@ -193,9 +215,11 @@ def predict(clf, F, mask, names):
     S = np.full(mask.shape, -np.inf); S[mask] = clf.predict_proba(stack(F, mask, names))[:, 1]; return S
 
 # ================================================================= construir los 3 cortes
-CUTS = [('f1', '2025-10-27', 4, '2025-11-03', '2025-11-10', 2),
-        ('f2', '2025-11-10', 6, '2025-11-17', '2025-11-24', 2),
-        ('dic', '2025-11-24', 7, '2025-12-01', '2025-12-22', 3)]
+_w = lambda k: _d(_C + timedelta(weeks=k))
+CUTS = [('f1', _w(-4), 4, _w(-3), _w(-2), 2),     # validación 1: 4 semanas de ventana, 2 de etiqueta
+        ('f2', _w(-2), 6, _w(-1), _w(0), 2),      # validación 2: 6 semanas de ventana, 2 de etiqueta
+        ('dic', CORTE, 7, TEST[0], TEST[1], 3)]   # prueba final: 8 semanas de ventana, 4 de etiqueta
+LBL_VAL, LBL_TEST = 'validacion', 'prueba'
 D = {}
 for name, end, mt, ls, le, mtest in CUTS:
     d = prepare(end, mt); F = features(d); evm, Y = labels(d, ls, le, mtest)
@@ -210,12 +234,12 @@ VENTANA = [f for f in SIN_SI if not f.startswith('long_') and f != 'knn_long']  
 res = []
 def add(fase, metodo, corte, r): res.append(dict(fase=fase, metodo=metodo, corte=corte, **r)); log(fase, corte, metodo, {k: round(v, 2) for k, v in r.items()})
 
-# Diagnóstico: ¿qué son los "nuevos" de diciembre?
+# Diagnóstico: ¿qué son los "nuevos" del periodo de prueba?
 dd = D['dic']; newY = dd['Y'] & ~dd['P'] & dd['evm'][:, None]
-diag = dict(nuevos_dic=int(newY.sum()), ya_vendido_antes_oct=int((newY & dd['has_long']).sum()),
+diag = dict(nuevos=int(newY.sum()), ya_vendido_antes=int((newY & dd['has_long']).sum()),
             con_sellin_previo=int((newY & dd['has_si']).sum()), totalmente_nuevos=int((newY & dd['strict']).sum()),
             alcanzables_candidatos=int((newY & dd['candidate']).sum()))
-log('diagnóstico nuevos diciembre', diag)
+log('diagnóstico nuevos de la prueba', diag)
 
 # ================================================================= FASE A: sin importar si ya está en la tienda
 def faseA(train, test, lbl):
@@ -242,7 +266,7 @@ def faseB(train, test, lbl):
             metric(predict(MODELS_A[(nm, lbl)], t['F'], c, names), c, t['Y'], t['evm'], **sd))
     # 2) Modelo entrenado directamente en pares nuevos (candidatos)
     for nm, names in [('GBM pares nuevos · todas las variables', ALL), ('GBM pares nuevos · sin sell-in', SIN_SI),
-                      ('GBM pares nuevos · solo 8 semanas (sin historia larga ni sell-in)', VENTANA)]:
+                      (f'GBM pares nuevos · solo {NSEM_WIN} semanas (sin historia larga ni sell-in)', VENTANA)]:
         clf = fit([D[k]['F'] for k in train], [D[k]['candidate'] & D[k]['evm'][:, None] for k in train], [D[k]['Y'] for k in train], names)
         S = predict(clf, t['F'], c, names); add('B: solo nuevos', nm, lbl, metric(S, c, t['Y'], t['evm'], **sd))
         MODELS_B[(nm, lbl)] = (clf, S)
@@ -253,24 +277,28 @@ def faseB(train, test, lbl):
     add('B2: nuevos de verdad', 'GBM pares nunca vistos · sin sell-in', lbl, metric(predict(clf, t['F'], c2, SIN_SI), c2, t['Y'], t['evm']))
 
 MODELS_A, MODELS_B = {}, {}
-faseA(['f1'], 'f2', 'validación (corte 10/11)'); faseB(['f1'], 'f2', 'validación (corte 10/11)')
-faseA(['f1', 'f2'], 'dic', 'diciembre'); faseB(['f1', 'f2'], 'dic', 'diciembre')
+faseA(['f1'], 'f2', LBL_VAL); faseB(['f1'], 'f2', LBL_VAL)
+faseA(['f1', 'f2'], 'dic', LBL_TEST); faseB(['f1', 'f2'], 'dic', LBL_TEST)
 
 R = pd.DataFrame(res); R.to_csv(OUT / 'resultados.csv', index=False, encoding='utf-8-sig')
 # importancia (permutación rápida sobre el modelo final de fase B, todas las variables)
 from sklearn.inspection import permutation_importance
-clf, _ = MODELS_B[('GBM pares nuevos · todas las variables', 'diciembre')]
+clf, _ = MODELS_B[('GBM pares nuevos · todas las variables', LBL_TEST)]
 t = D['f2']; mk = t['candidate'] & t['evm'][:, None]; Xs = stack(t['F'], mk, ALL); ys = t['Y'][mk]
 rng = np.random.default_rng(0); sel = rng.choice(len(ys), size=min(200000, len(ys)), replace=False)
 pi = permutation_importance(clf, Xs[sel], ys[sel], scoring='average_precision', n_repeats=3, random_state=0)
 imp = pd.DataFrame(dict(variable=ALL, importancia=pi.importances_mean)).sort_values('importancia', ascending=False)
 imp.to_csv(OUT / 'importancia_variables.csv', index=False, encoding='utf-8-sig')
-# sugerencias finales de diciembre con el modelo elegido (sin sell-in, para no sugerir lo que ya se le surte)
-clf_s, S_s = MODELS_B[('GBM pares nuevos · sin sell-in', 'diciembre')]
+# sugerencias finales del periodo de prueba con el modelo elegido (sin sell-in, para no sugerir lo que ya se le surte)
+clf_s, S_s = MODELS_B[('GBM pares nuevos · sin sell-in', LBL_TEST)]
 o, ok = top3(S_s, D['dic']['candidate'])
 dd = D['dic']; rows = [(s, r + 1, dd['skus'][o[i, r]], float(S_s[i, o[i, r]])) for i, s in enumerate(dd['targets'].store_id) for r in range(3) if ok[i, r]]
 pd.DataFrame(rows, columns=['store_id', 'rank', 'sku_id', 'prob']).to_csv(OUT / 'sugerencias_gbm_sin_sellin.csv', index=False, encoding='utf-8-sig')
-(OUT / 'resumen.json').write_text(json.dumps(dict(diagnostico=diag, segundos=round(time.time() - T0, 1),
-                                                  variables=ALL), indent=2, ensure_ascii=False), encoding='utf-8')
+periodos = dict(historia=[HIST0, _d(_C - timedelta(weeks=8))], entrenamiento=[WIN0, CORTE], prueba=list(TEST), semanas_ventana=NSEM_WIN,
+                validacion=[dict(corte=c[1], etiqueta=[c[3], c[4]]) for c in CUTS[:2]])
+n_pares_A = int(sum((D[k]['all_c'] & D[k]['evm'][:, None]).sum() for k in ['f1', 'f2']))
+(OUT / 'resumen.json').write_text(json.dumps(dict(datos=str(SILVER), sellin=HAY_SI, periodos=periodos, diagnostico=diag,
+    tiendas_evaluadas=int(D['dic']['evm'].sum()), n_variables=len(ALL), n_pares_entrenamiento_A=n_pares_A,
+    segundos=round(time.time() - T0, 1), variables=ALL), indent=2, ensure_ascii=False), encoding='utf-8')
 pd.set_option('display.width', 250); pd.set_option('display.max_colwidth', 70)
 print(R.round(2).to_string()); print(imp.round(4).to_string()); log('listo ->', OUT)

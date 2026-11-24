@@ -1,10 +1,13 @@
 /* Sitio local de sugerencias Arca · Equipo 3
-   Lee window.DATOS (data/datos.js, generado por la celda 7.6 del notebook). Sin dependencias externas. */
+   Lee data/datos.js, data/accuracy.js y data/ganancias.js, que servidor_red.py genera a partir de la carpeta de datos. Sin dependencias externas. */
 (() => {
 'use strict';
 const D = window.DATOS;
 if (!D) {
-  document.getElementById('subtitulo').textContent = 'No se encontró data/datos.js: ejecuta el notebook (celda 7.6) para generarlo.';
+  // Sin datos todavía: el servidor los está calculando (recalcular.js muestra el avance sobre la red).
+  document.getElementById('subtitulo').textContent = 'Todavía no hay datos: abre el sitio con «python servidor_red.py» y presiona «Recalcular».';
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-red'));
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === 'red'));
   return;
 }
 
@@ -43,7 +46,7 @@ const ordenAgr = a => a.id === -1 ? 1e9 : COLS.indexOf(claveCol(a)) * 1e3 + ROWS
 const ORDEN_AGR = [...D.agrupaciones].sort((a, b) => ordenAgr(a) - ordenAgr(b)).map(a => a.id);
 const nombreCorto = a => a.id === -1 ? 'Sin historial' : `${capital(a.categoria)} · ${a.tamano_producto} · ${a.zona}`;
 const COB = {
-  P: 'Principal: sus 30 tiendas más parecidas de su zona, comparando categorías y productos Arca que venden (KNN mejorado)',
+  P: `Principal: sus ${D.meta.configuracion.k} tiendas más parecidas de su zona, comparando categorías y productos Arca que venden (${D.meta.metodo_entregable || 'KNN'})`,
   E: 'Extendida: tiendas parecidas de su grupo por categoría, tamaño y zona',
   S: 'Sin historial: productos más vendidos en general',
 };
@@ -68,23 +71,29 @@ tiendas.forEach(t => { t.catsSug = new Set(t.sug.map(s => s.p.cat)); t.skus = ne
 
 /* ---------------- encabezado ---------------- */
 const m = D.meta;
-$('#subtitulo').textContent = `${fmtInt(tiendas.length)} tiendas · ${m.metodo_entregable || 'KNN'} (${m.configuracion.k} vecinos) · corte ${m.corte} · ` +
-  `${m.verificado_sellin ? 'verificado con sell-in' : 'sin verificación de sell-in'} · datos generados ${m.generado}`;
+// Fechas: las semanas se identifican por su lunes; un rango de semanas termina el domingo de la última.
+const fDia = d => d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+const fFecha = s => s ? fDia(new Date(s + 'T00:00:00')) : '';
+const rango = r => { if (!r) return ''; const f = new Date(r[1] + 'T00:00:00'); f.setDate(f.getDate() + 6); return `${fFecha(r[0])} – ${fDia(f)}`; };
+document.querySelectorAll('.js-k').forEach(e => { e.textContent = m.configuracion.k; });
+document.querySelectorAll('.js-prueba').forEach(e => { e.textContent = window.ACCURACY ? rango(window.ACCURACY.periodos.prueba) : ''; });
+$('#subtitulo').textContent = `${fmtInt(tiendas.length)} tiendas · ventas hasta el ${fFecha(m.corte)}${m.verificado_sellin ? ' · no sugiere lo que la tienda ya recibe' : ''}`;
 $('#n-total').textContent = fmtInt(tiendas.length);
 
 /* ---------------- pestañas ---------------- */
-const TABS = ['red', 'hallazgos', 'rendimiento'];
+const TABS = ['inicio', 'hallazgos', 'red', 'accuracy'];
 function mostrarTab(nombre) {
-  if (!TABS.includes(nombre)) nombre = 'red';
+  if (!TABS.includes(nombre)) nombre = 'inicio';
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === nombre));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + nombre));
   if (nombre === 'red') { redimensionar(); }
-  if (nombre === 'rendimiento') dibujarRendimiento();
   if (nombre === 'hallazgos') dibujarHallazgos();
+  if (nombre === 'inicio') dibujarInicio();
+  if (nombre === 'accuracy') dibujarAccuracy();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
-  history.replaceState(null, '', '#' + b.dataset.tab); mostrarTab(b.dataset.tab);
-}));
+const irA = nombre => { history.replaceState(null, '', '#' + nombre); mostrarTab(nombre); window.scrollTo(0, 0); };
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => irA(b.dataset.tab)));
+document.addEventListener('click', e => { const b = e.target.closest('[data-ir]'); if (b) irA(b.dataset.ir); });
 window.addEventListener('hashchange', () => mostrarTab(location.hash.slice(1)));
 
 /* =====================================================================
@@ -500,7 +509,7 @@ function renderGrupos() {
       <button class="g-head" data-accion="toggle" aria-expanded="${abierto}">
         <span class="chev">▸</span><span class="g-nombre">${esc(nombrePanel(p))}</span>
         <span class="g-n">${filtrando ? `${fmtInt(vis.length)} de ${fmtInt(todas.length)}` : fmtInt(todas.length)} tiendas</span></button>
-      ${zi ? `<div class="g-kpi"><b>${fmt(zi.precision3_dic, 1)}%</b> de las sugerencias se vendieron en diciembre (Precision@3)</div>`
+      ${zi ? `<div class="g-kpi"><b>${fmt(zi.precision3_dic, 1)}%</b> de las sugerencias se vendieron en el periodo de prueba (Precision@3)</div>`
         : `<div class="g-kpi muted">${p === 'Sin historial' ? 'Sin ventas previas: reciben los productos más vendidos en general.' : 'Tiendas sin zona asignada.'}</div>`}
       <dl class="attrs g-attrs">
         ${fila('Categoría', pct(r.cat))}${fila('Tamaño', pct(r.tam))}${fila('Top 3', pct(r.t3))}
@@ -628,9 +637,9 @@ function mostrarPanel(p) {
   $('#detalle').innerHTML = `
     ${BTN_VOLVER}<div class="agr-badge" style="margin-top:0"><b style="color:var(--ink);font-size:16px">${esc(p === 'Sin historial' ? 'Sin historial de ventas' : 'Zona ' + capital(p))}</b></div>
     <p class="muted" style="font-size:12.5px;margin:0 0 10px">${p === 'Sin historial' ? 'Tiendas sin ventas en el entrenamiento: reciben lo más vendido en general.'
-      : 'Aquí el KNN mejorado busca los vecinos de cada tienda: sus 30 tiendas más parecidas de esta zona, comparando categorías y productos Arca.'}</p>
+      : `Aquí el KNN mejorado busca los vecinos de cada tienda: sus ${D.meta.configuracion.k} tiendas más parecidas de esta zona, comparando categorías y productos Arca.`}</p>
     <dl class="attrs">
-      <dt>Tiendas</dt><dd>${fmtInt(lista.length)}${zi ? ` (${fmtInt(zi.evaluadas)} evaluadas en diciembre)` : ''}</dd>
+      <dt>Tiendas</dt><dd>${fmtInt(lista.length)}${zi ? ` (${fmtInt(zi.evaluadas)} evaluadas en la prueba)` : ''}</dd>
       ${zi ? `<dt>Precision@3 (dic.)</dt><dd>${fmt(zi.precision3_dic, 1)}%</dd>` : ''}
       <dt>Para mover</dt><dd>${fmtInt(lista.reduce((n, t) => n + t.baja.length, 0))} productos de baja rotación en ${fmtInt(lista.filter(t => t.baja.length).length)} tiendas</dd>
     </dl>
@@ -682,16 +691,6 @@ function mostrarAgrupacion(id) {
 /* =====================================================================
    RENDIMIENTO: gráficas SVG
    ===================================================================== */
-const M = D.metricas;
-const met = new Map(M.metodos.map(x => [x.id, x]));
-const ORDEN_MET = ['KNN_mejorado', 'KNN', 'Segmento', 'Basket', 'Global', 'Aleatorio'];
-const colorMet = id => css(id === 'KNN_mejorado' ? '--m-knn' : id === 'KNN' ? '--m-knn-claro' : id === 'Basket' ? '--m-basket' : id === 'Aleatorio' ? '--m-ref-2' : '--m-ref');
-const DEF = {
-  precision3: 'Precision@3: de las 3 sugerencias de cada tienda, qué porcentaje se vendió después.',
-  hitrate3: 'Hit Rate@3: porcentaje de tiendas en las que al menos 1 de las 3 sugerencias se vendió después.',
-  recall3: 'Recall@3: de todos los productos nuevos que apareció vendiendo cada tienda, qué porcentaje se anticipó.',
-};
-let metrica = 'precision3', rendimientoListo = false;
 const svgNS = 'http://www.w3.org/2000/svg';
 function el(tag, attrs = {}, padre) {
   const e = document.createElementNS(svgNS, tag);
@@ -720,235 +719,6 @@ function barraV(g, x, y0, w, h, color) {
   el('path', { d: `M${x},${y0} v${-(h - r)} a${r},${r} 0 0 1 ${r},${-r} h${w - 2 * r} a${r},${r} 0 0 1 ${r},${r} v${h - r} z`, fill: color }, g);
 }
 
-/* A) métodos: barras horizontales */
-function chMetodos() {
-  const cont = $('#ch-metodos'); cont.innerHTML = '';
-  $('#metrica-def').textContent = DEF[metrica];
-  const filas = ORDEN_MET.map(id => met.get(id)).filter(Boolean);
-  const W = 900, fh = 34, top = 6, izq = 190, der = 170, Hh = top + filas.length * fh + 26;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Métricas por método' }, cont);
-  const max = Math.max(...filas.map(f => f[metrica])) * 1.08, ancho = W - izq - der;
-  const xs = v => izq + ancho * v / max;
-  ticks(max).forEach(v => {
-    el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 22, class: 'grid' }, svg);
-    txt(svg, xs(v), Hh - 6, fmt(v, 0) + '%', { 'text-anchor': 'middle' });
-  });
-  const azar = met.get('Aleatorio')[metrica];
-  filas.forEach((f, i) => {
-    const y = top + i * fh, v = f[metrica];
-    txt(svg, izq - 10, y + fh / 2 + 4, f.id === 'KNN' ? 'KNN evaluado (secc. 3–5)' : f.nombre, { 'text-anchor': 'end', class: f.id === 'KNN_mejorado' ? 't-strong' : 't-ink' });
-    barraH(svg, izq, y + 7, Math.max(xs(v) - izq, 1), fh - 14, colorMet(f.id));
-    txt(svg, xs(v) + 8, y + fh / 2 + 4, `${fmt(v, 1)}%`, { class: 't-strong' });
-    if (f.id !== 'Aleatorio') txt(svg, xs(v) + 58, y + fh / 2 + 4, `${fmt(v / azar, 1)}× el azar`);
-    const hit = el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg);
-    conTip(hit, `<b>${esc(f.nombre)}</b><br>Precision@3: ${fmt(f.precision3, 2)}%<br>Hit Rate@3: ${fmt(f.hitrate3, 1)}%<br>Recall@3: ${fmt(f.recall3, 2)}%<br>` +
-      `Aciertos: ${fmtInt(f.aciertos)} · SKU distintos: ${fmtInt(f.sku_distintos)}`);
-  });
-  el('line', { x1: izq, x2: izq, y1: top, y2: Hh - 22, class: 'axis' }, svg);
-  $('#tb-metodos').innerHTML = `<table><thead><tr><th>Método</th><th>Precision@3</th><th>Hit Rate@3</th><th>Recall@3</th><th>Aciertos</th><th>Veces el azar</th><th>SKU distintos</th><th>Cobertura catálogo</th></tr></thead><tbody>` +
-    filas.map(f => `<tr><td>${esc(f.nombre)}</td><td>${fmt(f.precision3, 2)}%</td><td>${fmt(f.hitrate3, 1)}%</td><td>${fmt(f.recall3, 2)}%</td><td>${fmtInt(f.aciertos)}</td><td>${fmt(f.veces_azar, 1)}</td><td>${fmtInt(f.sku_distintos)}</td><td>${fmt(f.cobertura_catalogo, 1)}%</td></tr>`).join('') + '</tbody></table>';
-}
-
-/* B) contrastes: punto + intervalo */
-function chContrastes() {
-  const cont = $('#ch-contrastes'); cont.innerHTML = '';
-  const filas = M.contrastes, W = 560, fh = 44, top = 8, izq = 10, der = 10, Hh = top + filas.length * fh + 30;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Diferencias pareadas' }, cont);
-  const lo = Math.min(0, ...filas.map(f => f.ic975_low_pp)) - 0.8, hi = Math.max(0, ...filas.map(f => f.ic975_high_pp)) + 0.8;
-  const xs = v => izq + (W - izq - der) * (v - lo) / (hi - lo);
-  for (let v = Math.ceil(lo / 2) * 2; v <= hi; v += 2) {
-    el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 24, class: 'grid' }, svg);
-    txt(svg, xs(v), Hh - 8, (v > 0 ? '+' : '') + v, { 'text-anchor': 'middle' });
-  }
-  el('line', { x1: xs(0), x2: xs(0), y1: top, y2: Hh - 24, stroke: css('--ink-2'), 'stroke-dasharray': '3 3' }, svg);
-  filas.forEach((f, i) => {
-    const y = top + i * fh + 30, c = f.comparacion.startsWith('KNN') ? css('--m-knn') : css('--m-basket');
-    txt(svg, izq, y - 14, f.comparacion, { class: 't-ink' });
-    el('line', { x1: xs(f.ic975_low_pp), x2: xs(f.ic975_high_pp), y1: y, y2: y, stroke: c, 'stroke-width': 2 }, svg);
-    [f.ic975_low_pp, f.ic975_high_pp].forEach(v => el('line', { x1: xs(v), x2: xs(v), y1: y - 5, y2: y + 5, stroke: c, 'stroke-width': 2 }, svg));
-    el('circle', { cx: xs(f.delta_pp), cy: y, r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }, svg);
-    const ok = f.ic975_low_pp > 0, mal = f.ic975_high_pp < 0;
-    txt(svg, W - der, y - 14, `${f.delta_pp > 0 ? '+' : ''}${fmt(f.delta_pp, 2)} pp · ${ok ? (f.grupos_low_pp !== null && f.grupos_low_pp <= 0 ? 'mejor, pero frágil' : 'mejor') : mal ? 'peor' : 'sin diferencia'}`, { 'text-anchor': 'end', class: 't-strong' });
-    const hit = el('rect', { x: 0, y: y - 26, width: W, height: fh, class: 'hit' }, svg);
-    conTip(hit, `<b>${esc(f.comparacion)}</b><br>Diferencia: ${fmt(f.delta_pp, 2)} pp<br>IC por tienda: [${fmt(f.ic975_low_pp, 2)}, ${fmt(f.ic975_high_pp, 2)}] · ${esc(f.lectura_por_tienda)}` +
-      (f.grupos_low_pp !== null ? `<br>IC por grupos: [${fmt(f.grupos_low_pp, 2)}, ${fmt(f.grupos_high_pp, 2)}] · ${esc(f.lectura_por_grupos)}` : ''));
-  });
-  txt(svg, xs(0), Hh - 24 + 0, '', {});
-}
-
-/* C) ¿Cuántas agrupaciones conviene usar? (validación interna) */
-function chAgrup() {
-  const cont = $('#ch-agrup'); cont.innerHTML = '';
-  const filas = M.validacion_agrupaciones || [];
-  if (!filas.length) { cont.innerHTML = '<p class="muted">Ejecuta el notebook (sección 6f) para ver esta gráfica.</p>'; return; }
-  const W = 600, fh = 30, izq = 262, der = 118, top = 4, Hh = top + filas.length * fh + 24;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Precision@3 según número de agrupaciones' }, cont);
-  const lo = Math.floor(Math.min(...filas.map(f => f.precision3)) - 1), hi = Math.max(...filas.map(f => f.precision3)) + 0.4;
-  const xs = v => izq + (W - izq - der) * (v - lo) / (hi - lo);
-  for (let v = lo; v <= hi; v += 1) { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 20, class: 'grid' }, svg); txt(svg, xs(v), Hh - 5, v + '%', { 'text-anchor': 'middle' }); }
-  filas.forEach((f, i) => {
-    const y = top + i * fh, actual = i === 0;
-    txt(svg, izq - 8, y + fh / 2 + 4, f.variante, { 'text-anchor': 'end', class: f.elegida ? 't-strong' : 't-ink' });
-    barraH(svg, xs(lo), y + 7, Math.max(xs(f.precision3) - xs(lo), 1), fh - 14, f.elegida ? colorMet('KNN_mejorado') : actual ? css('--m-ref') : css('--m-ref-2'));
-    txt(svg, xs(f.precision3) + 6, y + fh / 2 + 4, `${fmt(f.precision3, 2)}%`, { class: 't-strong' });
-    txt(svg, xs(f.precision3) + 56, y + fh / 2 + 4, `${Math.round(f.grupos)} grupos${f.elegida ? ' · elegida' : ''}`);
-    const hit = el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg);
-    conTip(hit, `<b>${esc(f.variante)}</b>${f.elegida ? ' (elegida)' : ''}<br>${Math.round(f.grupos)} grupos · ~${Math.round(f.tiendas_por_grupo)} tiendas por grupo<br>` +
-      `Precision@3 validación: ${fmt(f.precision3, 2)}% (${f.dif_vs_actual_pp > 0 ? '+' : ''}${fmt(f.dif_vs_actual_pp, 2)} pp vs actual)<br>Hit Rate@3: ${fmt(f.hitrate3, 1)}%`);
-  });
-  el('line', { x1: xs(lo), x2: xs(lo), y1: top, y2: Hh - 20, class: 'axis' }, svg);
-  const c = M.comparacion_subgrupos || [];
-  if (c.length) cont.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Diciembre (descriptivo)</th><th>Grupos</th><th>Precision@3</th><th>Hit Rate@3</th><th>SKU distintos</th><th>Repite top 3 de su tamaño–zona</th></tr></thead><tbody>` +
-    c.map(r => `<tr><td>${esc(r.metodo)}</td><td>${r.grupos}</td><td>${fmt(r.precision3, 2)}%</td><td>${fmt(r.hitrate3, 1)}%</td><td>${fmtInt(r.sku_distintos)}</td><td>${fmt(r.coincidencia_top3_tamano_zona_pct, 1)}%</td></tr>`).join('') + '</tbody></table>');
-}
-
-/* C1) Mejoras de precisión del KNN (validación interna, paso a paso) */
-function chMejoras() {
-  const cont = $('#ch-mej'); cont.innerHTML = '';
-  const filas = M.mejoras || []; if (!filas.length) { cont.innerHTML = '<p class="muted">Ejecuta el notebook (sección 6f.1).</p>'; return; }
-  const W = 900, fh = 30, izq = 380, der = 150, top = 4, Hh = top + filas.length * fh + 24;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Mejoras de precisión del KNN' }, cont);
-  const lo = Math.floor(Math.min(...filas.map(f => f.precision3)) - 1), hi = Math.max(...filas.map(f => f.precision3)) + 0.3;
-  const xs = v => izq + (W - izq - der) * (v - lo) / (hi - lo);
-  for (let v = lo; v <= hi; v += 1) { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 20, class: 'grid' }, svg); txt(svg, xs(v), Hh - 5, v + '%', { 'text-anchor': 'middle' }); }
-  const idxElegida = filas.findIndex(f => f.elegida);
-  filas.forEach((f, i) => {
-    const y = top + i * fh, descartada = i > idxElegida, color = f.elegida ? colorMet('KNN_mejorado') : descartada ? css('--m-ref-2') : i === 0 ? css('--m-ref') : css('--m-knn-claro');
-    txt(svg, izq - 8, y + fh / 2 + 4, f.variante.trim(), { 'text-anchor': 'end', class: f.elegida ? 't-strong' : 't-ink' });
-    barraH(svg, xs(lo), y + 7, Math.max(xs(f.precision3) - xs(lo), 1), fh - 14, color);
-    txt(svg, xs(f.precision3) + 6, y + fh / 2 + 4, `${fmt(f.precision3, 2)}%`, { class: 't-strong' });
-    txt(svg, xs(f.precision3) + 58, y + fh / 2 + 4, i === 0 ? 'referencia' : `${f.dif_vs_evaluado_pp > 0 ? '+' : ''}${fmt(f.dif_vs_evaluado_pp, 2)} pp${descartada ? ' · descartada' : f.elegida ? ' · elegida' : ''}`);
-    const hit = el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg);
-    conTip(hit, `<b>${esc(f.variante.trim())}</b><br>Precision@3 validación: ${fmt(f.precision3, 2)}%<br>Hit Rate@3: ${fmt(f.hitrate3, 1)}% · SKU distintos: ${fmt(f.sku_distintos, 0)}`);
-  });
-  el('line', { x1: xs(lo), x2: xs(lo), y1: top, y2: Hh - 20, class: 'axis' }, svg);
-  const c = M.comparacion_mejora || [], d = M.validacion_destinos || [];
-  if (c.length) cont.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Diciembre (descriptivo)</th><th>Precision@3</th><th>Hit Rate@3</th><th>SKU distintos</th><th>Veces el azar</th></tr></thead><tbody>` +
-    c.map(r => `<tr><td>${esc(r.metodo)}</td><td>${fmt(r.precision3, 2)}%</td><td>${fmt(r.hitrate3, 1)}%</td><td>${fmtInt(r.sku_distintos)}</td><td>${fmt(r.veces_azar, 1)}</td></tr>`).join('') + '</tbody></table>');
-  if (d.length) cont.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Orden de destinos (validación interna)</th><th>Destinos que lo vendieron</th><th>Resto de candidatas</th></tr></thead><tbody>` +
-    d.map(r => `<tr><td>${esc(r.orden)}</td><td>${fmt(r.pct_destinos_que_vendieron, 1)}%</td><td>${fmt(r.pct_resto_candidatas, 1)}%</td></tr>`).join('') + '</tbody></table>');
-}
-
-/* C2) Baja rotación: comprobación descriptiva en diciembre */
-function chRotacion() {
-  const cont = $('#ch-rot'); cont.innerHTML = '';
-  const R = M.rotacion; if (!R) { cont.innerHTML = '<p class="muted">Ejecuta el notebook (sección 6f.2).</p>'; return; }
-  const v = R.comprobacion.map(x => x.valor);
-  const pares = [['En la tienda de origen', 'Productos marcados como baja rotación', v[0], 'Resto de sus productos Arca', v[1], 'siguió vendiéndose en diciembre'],
-                 ['En las tiendas destino', 'Destinos propuestos', v[2], 'Otras candidatas del territorio', v[3], 'lo vendió en diciembre sin tenerlo antes']];
-  cont.insertAdjacentHTML('beforeend', `<div class="leg"><span><i style="background:${css('--m-basket')}"></i>Marcados / propuestos</span><span><i style="background:${css('--m-ref')}"></i>Comparación</span></div>`);
-  const W = 560, Hh = 250, top = 16, bot = 56, izq = 34;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Comprobación de baja rotación' }, cont);
-  const max = Math.max(...v) * 1.18, ys = x => Hh - bot - (Hh - bot - top) * x / max;
-  ticks(max, 4).forEach(x => { el('line', { x1: izq, x2: W, y1: ys(x), y2: ys(x), class: 'grid' }, svg); txt(svg, izq - 6, ys(x) + 4, x + '%', { 'text-anchor': 'end' }); });
-  const gw = (W - izq) / 2, bw = 58;
-  pares.forEach(([titulo_, n1, v1, n2, v2, que], i) => {
-    const x0 = izq + i * gw + (gw - 2 * bw - 4) / 2;
-    [[n1, v1, css('--m-basket')], [n2, v2, css('--m-ref')]].forEach(([n, val, c], j) => {
-      const x = x0 + j * (bw + 4);
-      barraV(svg, x, Hh - bot, bw, Hh - bot - ys(val), c);
-      txt(svg, x + bw / 2, ys(val) - 5, fmt(val, 1) + '%', { 'text-anchor': 'middle', class: 't-strong' });
-      const hit = el('rect', { x, y: top, width: bw + 4, height: Hh - bot - top, class: 'hit' }, svg);
-      conTip(hit, `<b>${esc(n)}</b><br>${fmt(val, 1)}% ${esc(que)}`);
-    });
-    txt(svg, izq + i * gw + gw / 2, Hh - bot + 20, titulo_, { 'text-anchor': 'middle', class: 't-ink' });
-    txt(svg, izq + i * gw + gw / 2, Hh - bot + 37, que, { 'text-anchor': 'middle' });
-  });
-  el('line', { x1: izq, x2: W, y1: Hh - bot, y2: Hh - bot, class: 'axis' }, svg);
-  $('#rot-resumen').innerHTML = `${fmtInt(R.tiendas_con_baja)} tiendas tienen ${fmtInt(R.productos_baja)} productos Arca que venden a menos de ${fmt(100 * R.umbral, 0)}% del ritmo de su grupo; ` +
-    `${fmtInt(R.con_destino)} de esos productos tienen al menos una tienda destino en su mismo territorio cuyo grupo lo vende ${fmt(R.factor_destino, 0)} veces más seguido o más.`;
-}
-
-/* D) sensibilidad a k: línea */
-function chK() {
-  const cont = $('#ch-k'); cont.innerHTML = '';
-  cont.insertAdjacentHTML('beforeend', `<div class="leg"><span><i class="linea" style="background:${colorMet('KNN_mejorado')}"></i>KNN</span><span><i class="punteada"></i>Popularidad tamaño–zona</span></div>`);
-  const pts = M.sensibilidad_k, W = 560, Hh = 260, top = 16, bot = 34, izq = 40, der = 20;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Sensibilidad a k' }, cont);
-  const vals = [...pts.map(p => p.precision3), M.segmento_precision3];
-  const lo = Math.floor(Math.min(...vals) - 0.6), hi = Math.ceil(Math.max(...vals) + 0.6);
-  const lk = pts.map(p => Math.log2(p.k)), k0 = Math.min(...lk), k1 = Math.max(...lk);
-  const xs = k => izq + (W - izq - der) * (Math.log2(k) - k0) / (k1 - k0);
-  const ys = v => Hh - bot - (Hh - bot - top) * (v - lo) / (hi - lo);
-  for (let v = lo; v <= hi; v += 0.5) if (Math.abs(v * 2 - Math.round(v * 2)) < 1e-9 && (v % 1 === 0)) {
-    el('line', { x1: izq, x2: W - der, y1: ys(v), y2: ys(v), class: 'grid' }, svg); txt(svg, izq - 6, ys(v) + 4, v + '%', { 'text-anchor': 'end' });
-  }
-  pts.forEach(p => txt(svg, xs(p.k), Hh - bot + 18, p.k, { 'text-anchor': 'middle' }));
-  txt(svg, (W + izq) / 2, Hh - 2, 'número de vecinos (k)', { 'text-anchor': 'middle' });
-  el('line', { x1: izq, x2: W - der, y1: ys(M.segmento_precision3), y2: ys(M.segmento_precision3), stroke: css('--m-ref'), 'stroke-width': 2, 'stroke-dasharray': '6 5' }, svg);
-  el('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${xs(p.k)},${ys(p.precision3)}`).join(''), fill: 'none', stroke: colorMet('KNN_mejorado'), 'stroke-width': 2 }, svg);
-  pts.forEach(p => {
-    const elegido = p.k === D.meta.configuracion.k;
-    el('circle', { cx: xs(p.k), cy: ys(p.precision3), r: elegido ? 6 : 4.5, fill: colorMet('KNN_mejorado'), stroke: css('--surface'), 'stroke-width': 2 }, svg);
-    if (elegido) txt(svg, xs(p.k), ys(p.precision3) - 12, `elegido: ${fmt(p.precision3, 1)}%`, { 'text-anchor': 'middle', class: 't-strong' });
-    const hit = el('circle', { cx: xs(p.k), cy: ys(p.precision3), r: 16, class: 'hit' }, svg);
-    conTip(hit, `<b>k = ${p.k}</b>${elegido ? ' (elegido en validación)' : ''}<br>Precision@3: ${fmt(p.precision3, 2)}%`);
-  });
-  el('line', { x1: izq, x2: W - der, y1: Hh - bot, y2: Hh - bot, class: 'axis' }, svg);
-}
-
-/* E) sell-in: barras agrupadas */
-function chSellin() {
-  const cont = $('#ch-sellin'); cont.innerHTML = '';
-  const filas = M.sellin.filter(f => f.acierto_con_sellin !== null);
-  if (!filas.length) { cont.innerHTML = '<p class="muted">No hubo datos de sell-in en esta corrida.</p>'; return; }
-  const ser = [['acierto_con_sellin', 'Ya tenía sell-in', '--m-knn'], ['acierto_sin_sellin', 'Sin sell-in previo', '--m-knn-claro']];
-  cont.insertAdjacentHTML('beforeend', `<div class="leg">${ser.map(([, n, c]) => `<span><i style="background:${css(c)}"></i>${n}</span>`).join('')}</div>`);
-  const W = 560, Hh = 260, top = 16, bot = 50, izq = 34;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Aciertos según sell-in previo' }, cont);
-  const max = Math.max(...filas.flatMap(f => [f.acierto_con_sellin, f.acierto_sin_sellin])) * 1.18;
-  const ys = v => Hh - bot - (Hh - bot - top) * v / max;
-  ticks(max, 4).forEach(v => { el('line', { x1: izq, x2: W, y1: ys(v), y2: ys(v), class: 'grid' }, svg); txt(svg, izq - 6, ys(v) + 4, v + '%', { 'text-anchor': 'end' }); });
-  const gw = (W - izq) / filas.length, bw = 54;
-  filas.forEach((f, i) => {
-    const x0 = izq + i * gw + (gw - bw * 2 - 2) / 2;
-    ser.forEach(([k, n, c], j) => {
-      const x = x0 + j * (bw + 2);
-      barraV(svg, x, Hh - bot, bw, Hh - bot - ys(f[k]), css(c));
-      txt(svg, x + bw / 2, ys(f[k]) - 5, fmt(f[k], 1) + '%', { 'text-anchor': 'middle', class: 't-strong' });
-      const hit = el('rect', { x, y: top, width: bw + 2, height: Hh - bot - top, class: 'hit' }, svg);
-      conTip(hit, `<b>${esc(f.metodo)}</b> · ${n}<br>Acierto: ${fmt(f[k], 2)}%<br>${fmt(f.pct_con_sellin, 1)}% de sus sugerencias ya tenían sell-in`);
-    });
-    txt(svg, izq + i * gw + gw / 2, Hh - bot + 20, met.get(f.metodo)?.nombre || f.metodo, { 'text-anchor': 'middle', class: 't-ink' });
-    txt(svg, izq + i * gw + gw / 2, Hh - bot + 37, `${fmt(f.pct_con_sellin, 0)}% ya tenía sell-in`, { 'text-anchor': 'middle' });
-  });
-  el('line', { x1: izq, x2: W, y1: Hh - bot, y2: Hh - bot, class: 'axis' }, svg);
-}
-
-/* F) categorías sugeridas */
-function chCats() {
-  const cont = $('#ch-cats'); cont.innerHTML = '';
-  const total = M.categorias_sugeridas.reduce((a, c) => a + c.n, 0);
-  const filas = M.categorias_sugeridas.slice(0, 10);
-  const W = 900, fh = 26, izq = 190, der = 90, Hh = filas.length * fh + 8;
-  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Categorías más sugeridas' }, cont);
-  const max = filas[0].n, xs = v => izq + (W - izq - der) * v / max;
-  filas.forEach((f, i) => {
-    const y = i * fh + 4;
-    txt(svg, izq - 10, y + fh / 2 + 4, titulo(f.categoria), { 'text-anchor': 'end', class: 't-ink' });
-    barraH(svg, izq, y + 5, Math.max(xs(f.n) - izq, 1), fh - 10, css('--accent'));
-    txt(svg, xs(f.n) + 8, y + fh / 2 + 4, `${fmt(100 * f.n / total, 1)}%`, { class: 't-strong' });
-    const hit = el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg);
-    conTip(hit, `<b>${esc(f.categoria)}</b><br>${fmtInt(f.n)} sugerencias (${fmt(100 * f.n / total, 1)}%)`);
-  });
-  el('line', { x1: izq, x2: izq, y1: 0, y2: Hh, class: 'axis' }, svg);
-}
-
-/* KPI y texto */
-function kpis() {
-  const k = met.get('KNN'), cm = (M.comparacion_mejora || []).at(-1), ic = M.mejora_ic;
-  const items = cm ? [
-    [`${fmt(cm.precision3, 1)}%`, 'de las sugerencias del KNN mejorado se vendieron después (Precision@3, diciembre)'],
-    [`${fmt(cm.hitrate3, 0)}%`, 'de las tiendas vendió al menos 1 de sus 3 sugerencias'],
-    [`${fmt(cm.veces_azar, 1)}×`, 'más aciertos que sugerir productos al azar'],
-    [`+${fmt(ic.delta_pp, 1)} pp`, `frente al KNN evaluado (${fmt(k.precision3, 1)}%); IC 97.5% [${fmt(ic.ic975_low_pp, 1)}, ${fmt(ic.ic975_high_pp, 1)}]`],
-  ] : [
-    [`${fmt(k.precision3, 1)}%`, 'de las sugerencias de KNN se vendieron después (Precision@3)'],
-    [`${fmt(k.hitrate3, 0)}%`, 'de las tiendas vendió al menos 1 de sus 3 sugerencias'],
-    [`${fmt(k.veces_azar, 1)}×`, 'más aciertos que sugerir productos al azar'],
-  ];
-  $('#kpis').innerHTML = items.map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
-}
 function md(texto) {
   const lineas = texto.trim().split('\n'); let html = '', lista = null;
   const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/`(.+?)`/g, '<code>$1</code>');
@@ -963,22 +733,10 @@ function md(texto) {
   });
   cerrar(); return html;
 }
-function dibujarRendimiento() {
-  if (!rendimientoListo) {
-    kpis();
-    $('#hallazgos').innerHTML = md(M.hallazgos);
-    $('#sugerencias').innerHTML = md(M.sugerencias);
-    rendimientoListo = true;
-  }
-  chMetodos(); chMejoras(); chContrastes(); chAgrup(); chRotacion(); chK(); chSellin(); chCats();
-}
-$('#seg-metrica').addEventListener('click', e => {
-  const b = e.target.closest('button[data-m]'); if (!b) return;
-  metrica = b.dataset.m;
-  document.querySelectorAll('#seg-metrica button').forEach(x => x.setAttribute('aria-pressed', x === b));
-  chMetodos();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  pedirDibujo(); if (hallazgosListo) dibujarHallazgos();
+  if (inicioListo) dibujarInicio(true); if (accListo) dibujarAccuracy(true);
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { pedirDibujo(); if (rendimientoListo) dibujarRendimiento(); if (hallazgosListo) dibujarHallazgos(); });
 
 /* =====================================================================
    HALLAZGOS DE VENTAS (notebook 6h): los 6 con más diferencia en ingresos
@@ -994,8 +752,8 @@ const capCat = s => capital(s).replace(' rtd', ' RTD').replace('Isotonicos', 'Is
 function chHallazgos(lista) {
   const cont = $('#ch-hall'); cont.innerHTML = '';
   const conEsp = lista.some(h => h.esperado !== null);
-  cont.insertAdjacentHTML('beforeend', `<div class="leg"><span><i style="background:${css('--m-knn-claro')}"></i>Potencial: si las tiendas afectadas llegaran a lo que venden sus pares</span>` +
-    (conEsp ? `<span><i style="background:${css('--m-knn')}"></i>Esperado con la tasa de acierto validada</span>` : '') + '</div>');
+  cont.insertAdjacentHTML('beforeend', `<div class="leg"><span><i style="background:${css('--m-knn-claro')}"></i>Venta en juego: si estas tiendas vendieran como las parecidas</span>` +
+    (conEsp ? `<span><i style="background:${css('--m-knn')}"></i>Venta esperada</span>` : '') + '</div>');
   const W = 960, fila = 52, top = 6, izq = 330, der = 120, Hh = top + fila * lista.length + 26;
   const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Potencial de venta semanal por hallazgo' }, cont);
   const max = Math.max(...lista.map(h => h.potencial)) * 1.02, xs = v => izq + (W - izq - der) * v / max;
@@ -1034,38 +792,314 @@ function tarjetaHallazgo(h, i) {
     </div>
     <h3>Potencial por zona <span class="muted">· tiendas</span></h3>${zonas}
     ${top ? `<h3 style="margin-top:10px">${topTit}</h3><ul class="h-top">${top}</ul>` : ''}
-    <p class="h-accion"><b>Qué hacer:</b> ${esc(h.accion)}</p>
-    <details class="tabla-det"><summary>Cómo se calculó</summary><p class="muted small">${esc(h.calculo)}</p></details>
+    <p class="h-accion"><b>Qué hacer:</b> ${esc(String(h.accion).replace('la pestaña de la red', 'la pestaña Tiendas'))}</p>
   </article>`;
 }
 function dibujarHallazgos() {
   if (!HV) {
-    $('#h-intro').textContent = 'No hay hallazgos en data/datos.js: ejecuta el notebook (secciones 6h y 7.6) para generarlos.'; return;
+    $('#h-intro').textContent = 'Todavía no hay oportunidades calculadas: presiona «Recalcular».'; return;
   }
   const c = HV.contexto, lista = HV.lista.slice(0, 6);
   if (!hallazgosListo) {
     const masExt = [...lista].sort((a, b) => b.tiendas - a.tiendas).find(h => h.id !== 'sugerencias') || lista[0];
     $('#h-kpis').innerHTML = [
-      [fmtMon(c.venta_arca_semanal), `venta Arca por semana en ${fmtInt(c.tiendas_activas)} tiendas activas (referencia, ${c.semanas} semanas al ${c.corte})`],
-      [fmtMon(lista[0].potencial), `mayor potencial semanal (${cortoH(lista[0]).replace(/^\w/, c => c.toLowerCase())})`],
-      [`${fmtInt(masExt.tiendas)}`, `tiendas afectadas en el hallazgo más extendido (${cortoH(masExt).replace(/^\w/, c => c.toLowerCase())})`],
-      [fmtMon(Math.max(...lista.map(h => h.esperado || 0))), 'mayor ganancia esperada con una tasa de acierto ya validada'],
+      [fmtMon(c.venta_arca_semanal), `venta Arca actual por semana en ${fmtInt(c.tiendas_activas)} tiendas`],
+      [fmtMon(lista[0].potencial), `venta en juego por semana en la oportunidad más grande (${cortoH(lista[0]).replace(/^\w/, c => c.toLowerCase())})`],
+      [`${fmtInt(masExt.tiendas)}`, `tiendas en la oportunidad más extendida (${cortoH(masExt).replace(/^\w/, c => c.toLowerCase())})`],
+      [fmtMon(Math.max(...lista.map(h => h.esperado || 0))), 'mayor venta esperada por semana'],
     ].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${esc(l)}</div></div>`).join('');
-    $('#h-intro').textContent = `Cada tienda se compara con sus pares (${c.pares}; ${c.grupos_pares} grupos) usando el ingreso del sell-out de las ${c.semanas} semanas previas al corte. ` +
-      'Se evaluaron ' + HV.lista.length + ' hallazgos y se muestran los 6 con mayor potencial. Clic en una barra para ver su detalle.';
+    $('#h-intro').textContent = 'Cada tienda se compara con tiendas parecidas (misma zona y tamaño). Estas son las 6 oportunidades con más venta en juego; toca una barra para ver qué hacer.';
     $('#h-cards').innerHTML = lista.map(tarjetaHallazgo).join('');
-    const resto = HV.lista.slice(6);
-    $('#h-notas').innerHTML = `<h2>Cómo leer estas cifras</h2><ul>
-      <li><b>Potencial</b> es una cota superior: lo que se vendería si las tiendas afectadas llegaran a lo que logran sus pares. Muestra dónde está la diferencia, no garantiza el efecto.</li>
-      <li><b>Esperado</b> aplica una tasa ya validada con datos reales: la precisión del KNN mejorado en diciembre para las sugerencias y el % de destinos que vendieron el producto para la baja rotación.</li>
-      <li>Una misma tienda puede aparecer en varios hallazgos, así que <b>los potenciales no se suman</b>.</li>
-      <li>Montos en la moneda del sell-out (<code>total_revenue</code>), por semana.</li>
-      ${resto.length ? `<li>También se evaluaron y quedaron fuera por menor potencial: ${resto.map(h => `${esc(cortoH(h).replace(/^\w/, c => c.toLowerCase()))} (${fmtInt(h.tiendas)} tiendas, ${fmtMon(h.potencial)}/sem)`).join('; ')}.</li>` : ''}
-    </ul>`;
     hallazgosListo = true;
   }
   chHallazgos(lista);
 }
+
+/* =====================================================================
+   INICIO y ACCURACY (data/accuracy.js, generados por exportar_sitio.py al iniciar servidor_red.py)
+   ===================================================================== */
+const A = window.ACCURACY || null;
+let inicioListo = false, accListo = false, accFase = 'B', accCorte = 'prueba';
+const signo = v => (v > 0 ? '+' : '') + fmt(v, 1);
+
+// Barras horizontales genéricas: filas = [{label, v, color, txt, extra, tip, strong}]
+function hbars(cont, filas, { W = 900, fh = 30, izq = 260, der = 150, max = null, sufijo = '%', ejes = true } = {}) {
+  const top = 4, Hh = top + filas.length * fh + (ejes ? 22 : 4);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img' }, cont);
+  const mx = max ?? Math.max(...filas.map(f => f.v)) * 1.05, xs = v => izq + (W - izq - der) * v / mx;
+  if (ejes) ticks(mx, 5).forEach(v => { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 20, class: 'grid' }, svg); txt(svg, xs(v), Hh - 5, fmt(v, 0) + sufijo, { 'text-anchor': 'middle' }); });
+  filas.forEach((f, i) => {
+    const y = top + i * fh;
+    txt(svg, izq - 10, y + fh / 2 + 4, f.label, { 'text-anchor': 'end', class: f.strong ? 't-strong' : 't-ink' });
+    barraH(svg, izq, y + 6, Math.max(xs(f.v) - izq, 1), fh - 12, f.color);
+    txt(svg, xs(f.v) + 8, y + fh / 2 + 4, f.txt ?? fmt(f.v, 1) + sufijo, { class: 't-strong' });
+    if (f.extra) txt(svg, xs(f.v) + 64, y + fh / 2 + 4, f.extra);
+    if (f.tip) conTip(el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg), f.tip);
+  });
+  el('line', { x1: izq, x2: izq, y1: top, y2: Hh - (ejes ? 20 : 0), class: 'axis' }, svg);
+  return svg;
+}
+
+// Tarjetas con los 3 accuracies
+function tarjetasAcc(cont, grande) {
+  if (!A) { cont.innerHTML = '<p class="muted">No se encontró data/accuracy.js: presiona «Recalcular».</p>'; return; }
+  cont.innerHTML = A.tres.map((t, i) => `
+    <article class="acc-card${grande ? ' grande' : ''}">
+      <div class="acc-top"><span class="acc-num">${i + 1}</span><h3>${esc(t.titulo)}</h3></div>
+      <p class="acc-sub">${esc(t.sub)}</p>
+      <div class="acc-v">${fmt(t.ahora, 1)}<small>%</small></div>
+      <div class="acc-delta"><span class="up">${signo(t.ahora - t.antes)} pp</span> frente a ${fmt(t.antes, 1)}% antes (${fmt(t.ahora / t.antes, 2)}×)</div>
+      <div class="acc-bar" title="Antes ${fmt(t.antes, 1)}% · Ahora ${fmt(t.ahora, 1)}%">
+        <i class="ahora" style="width:${t.ahora}%"></i><i class="antes" style="left:${t.antes}%"></i>
+      </div>
+      <ul class="acc-meta">
+        <li>${fmt(t.hit, 0)}% de las tiendas acierta al menos 1 de 3</li>
+        ${t.ahora_sin_sellin ? `<li>Sin usar sell-in: <b>${fmt(t.ahora_sin_sellin, 1)}%</b></li>` : ''}
+      </ul>
+    </article>`).join('');
+}
+
+/* ---------- INICIO (para el administrador: qué cambiar y cuánto se vendería) ---------- */
+function dibujarInicio(redibujar) {
+  if (!inicioListo) { gIniciar(); inicioListo = true; }
+  dibujarGanancias();
+}
+
+// «Qué hacer primero»: hallazgos con más venta en juego (si hay zona elegida, solo lo de esa zona)
+function oportunidades() {
+  const cont = $('#op-lista'); if (!cont) return;
+  if (!HV) { cont.innerHTML = '<p class="muted">No hay oportunidades calculadas: presiona «Recalcular».</p>'; return; }
+  const zona = gf.zona === '' ? null : G.zonas[+gf.zona];
+  const L = HV.lista.map(h => {
+    const z = zona ? (h.por_zona || []).find(x => x.zona === zona) : null;
+    const pot = zona ? (z ? z.potencial : 0) : h.potencial, nt = zona ? (z ? z.tiendas : 0) : h.tiendas;
+    const esp = h.esperado != null && h.potencial ? h.esperado * pot / h.potencial : null;
+    return { h, pot, nt, esp };
+  }).filter(x => x.pot > 0).sort((a, b) => b.pot - a.pot).slice(0, 4);
+  $('#op-sub').textContent = zona ? `Las oportunidades con más venta en juego en ${gZona(+gf.zona)}, frente a tiendas parecidas.` : 'Las oportunidades con más venta en juego frente a tiendas parecidas.';
+  cont.innerHTML = L.length ? L.map(({ h, pot, nt, esp }, i) => `
+    <button class="op" data-ir="hallazgos" data-h="${esc(h.id)}">
+      <span class="op-n">${i + 1}</span>
+      <span class="op-txt"><b>${esc(cortoH(h))}</b><span class="op-acc">${esc(String(h.accion).replace('la pestaña de la red', 'la pestaña Tiendas'))}</span></span>
+      <span class="op-v"><b>${fmtMon(pot)}</b><span>en juego / semana · ${fmtInt(nt)} tiendas</span>${esp != null ? `<span>≈ ${fmtMon(esp)} esperado con la tasa real</span>` : ''}</span>
+    </button>`).join('') : '<p class="muted">Sin oportunidades en esta zona.</p>';
+  cont.querySelectorAll('[data-h]').forEach(b => b.addEventListener('click', () => setTimeout(() => document.getElementById('h-' + b.dataset.h)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)));
+}
+
+/* ---------- DASHBOARD DE GANANCIAS (data/ganancias.js) ---------- */
+const G = window.GANANCIAS || null;
+const GREG = [];          // un registro por cambio sugerido
+const gf = { pal: 'todas', zona: '', cat: '', prod: '', por: 'zona' };
+let gOrden = { col: 'esp', dir: -1 }, gFilasTabla = [];
+if (G) for (const [pal, P] of Object.entries(G.palancas))
+  P.t.forEach((t, i) => GREG.push({ pal, t, k: P.k[i], z: P.z[i], pot: P.pot[i], esp: P.pot[i] * P.tasa }));
+const gProd = G ? G.productos.map(([sku, nombre, cat]) => ({ sku, nombre, cat })) : [];
+const gZona = z => G.zonas[z] === 'Sin zona' ? 'Sin zona' : capital(G.zonas[z]);
+const PAL_INCL = { todas: ['knn', 'mov'], knn: ['knn'], gbm: ['gbm'], mov: ['mov'] };
+const PAL_COLOR = { knn: '--m-knn', gbm: '--m-knn', mov: '--m-basket' };
+const PAL_NOM = G ? Object.fromEntries(Object.entries(G.palancas).map(([k, p]) => [k, p.nombre])) : {};
+
+function gIniciar() {
+  if (!G) { $('#g-kpis').innerHTML = '<p class="muted">No se encontró data/ganancias.js: presiona «Recalcular».</p>'; return; }
+  const zs = [...new Set(GREG.map(r => r.z))].sort((a, b) => gZona(a).localeCompare(gZona(b), 'es'));
+  $('#g-zona').innerHTML = '<option value="">Todas</option>' + zs.map(z => `<option value="${z}">${esc(gZona(z))}</option>`).join('');
+  const cats = [...new Set(gProd.map(p => p.cat))].sort((a, b) => a.localeCompare(b, 'es'));
+  $('#g-cat').innerHTML = '<option value="">Todas</option>' + cats.map(c => `<option value="${esc(c)}">${esc(titulo(c))}</option>`).join('');
+  $('#g-prod-lista').innerHTML = [...gProd].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map(p => `<option value="${esc(p.nombre)}"></option>`).join('');
+  const sync = () => {
+    gf.zona = $('#g-zona').value; gf.cat = $('#g-cat').value; gf.por = $('#g-por').value;
+    const q = $('#g-prod').value.trim(); const p = gProd.findIndex(x => x.nombre === q); gf.prod = q ? (p >= 0 ? p : q) : '';
+    gOrden = { col: 'esp', dir: -1 }; dibujarGanancias();
+  };
+  ['#g-zona', '#g-cat', '#g-por'].forEach(id => $(id).addEventListener('change', sync));
+  $('#g-prod').addEventListener('input', sync);
+  $('#g-limpiar').addEventListener('click', () => { $('#g-zona').value = ''; $('#g-cat').value = ''; $('#g-prod').value = ''; $('#g-por').value = 'zona'; sync(); });
+  $('#tb-g').addEventListener('click', e => {
+    const th = e.target.closest('th[data-col]');
+    if (th) { const c = th.dataset.col; gOrden = { col: c, dir: gOrden.col === c ? -gOrden.dir : (['nombre', 'sku', 'cat'].includes(c) ? 1 : -1) }; tablaGanancias(); return; }
+    const tr = e.target.closest('tr[data-k]'); if (!tr) return;
+    const k = tr.dataset.k;
+    if (gf.por === 'zona') { $('#g-zona').value = k; sync(); }
+    else if (gf.por === 'categoria') { $('#g-cat').value = k; sync(); }
+    else if (gf.por === 'producto') { $('#g-prod').value = gProd[k].nombre; sync(); }
+    else if (gf.por === 'tienda') { const t = porId.get(G.tiendas[k]); if (t) { irA('red'); setTimeout(() => { redimensionar(); seleccionar(t, true); }, 30); } }
+  });
+  $('#g-csv').addEventListener('click', () => {
+    const prodCsv = gf.por === 'producto', q = v => `"${String(v).replace(/"/g, '""')}"`;
+    const cab = ['nombre', ...(prodCsv ? ['sku', 'categoria'] : []), 'cambios', 'tiendas', 'venta_esperada_semanal'];
+    const csv = [cab.join(",")].concat(gFilasTabla.map(f => [q(f.nombre), ...(prodCsv ? [q(f.sku), q(f.cat)] : []), f.n, f.nt, f.esp.toFixed(2)].join(","))).join("\n");
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `ganancias_por_${gf.por}.csv`; a.click();
+  });
+}
+function gFiltrados() {
+  const pals = PAL_INCL[gf.pal];
+  const qProd = typeof gf.prod === 'string' && gf.prod ? sinAcento(gf.prod) : null;
+  return GREG.filter(r => pals.includes(r.pal) && (gf.zona === '' || r.z === +gf.zona) && (!gf.cat || gProd[r.k].cat === gf.cat) &&
+    (gf.prod === '' || (typeof gf.prod === 'number' ? r.k === gf.prod : sinAcento(gProd[r.k].nombre).includes(qProd))));
+}
+function gAgrupar(regs, por) {
+  const clave = { zona: r => r.z, producto: r => r.k, categoria: r => gProd[r.k].cat, tienda: r => r.t }[por];
+  const nombre = { zona: k => gZona(k), producto: k => gProd[k].nombre, categoria: k => titulo(k), tienda: k => G.tiendas[k] }[por];
+  const m = new Map();
+  regs.forEach(r => {
+    const k = clave(r); let g = m.get(k);
+    if (!g) m.set(k, g = { k, nombre: nombre(k), n: 0, ts: new Set(), pot: 0, esp: 0, porPal: {} });
+    g.n++; g.ts.add(r.t); g.pot += r.pot; g.esp += r.esp; g.porPal[r.pal] = (g.porPal[r.pal] || 0) + r.esp;
+  });
+  return [...m.values()].map(g => ({ ...g, nt: g.ts.size }));
+}
+function dibujarGanancias() {
+  if (!G) return;
+  const regs = gFiltrados(), pals = PAL_INCL[gf.pal];
+  const tot = regs.reduce((a, r) => (a.pot += r.pot, a.esp += r.esp, a), { pot: 0, esp: 0 }), nT = new Set(regs.map(r => r.t)).size;
+  const tasaTxt = pals.map(p => `${PAL_NOM[p]}: ${fmt(100 * G.palancas[p].tasa, 1)}% (${String(G.palancas[p].tasa_de || '').startsWith('notebook') ? 'validación del notebook principal' : 'medida en ' + rango(G.prueba)})`).join(' · ');
+  $('#g-kpis').innerHTML = [
+    [fmtMon(tot.esp), 'venta extra esperada por semana', 'v-grande'],
+    [fmtMon(tot.esp * 52), 'al año'],
+    [fmtInt(nT), 'tiendas con cambios sugeridos'],
+    [fmtInt(regs.length), 'cambios sugeridos (productos a llevar o mover)'],
+  ].map(([v, l, c]) => `<div class="kpi ${c || ''}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('') +
+    `<p class="muted small dash-tasa">Calculado con la tasa real de acierto: ${tasaTxt}</p>`;
+  oportunidades();
+  // 1) por zona, apilado por tipo de cambio
+  const zc = $('#ch-g-zona'); zc.innerHTML = '';
+  const Z = gAgrupar(regs, 'zona').sort((a, b) => b.esp - a.esp);
+  if (!Z.length) zc.innerHTML = '<p class="muted">Sin cambios con estos filtros.</p>';
+  else {
+    if (pals.length > 1) zc.insertAdjacentHTML('beforeend', `<div class="leg">${pals.map(p => `<span><i style="background:${css(PAL_COLOR[p])}"></i>${PAL_NOM[p]}</span>`).join('')}</div>`);
+    const W = 560, fh = 34, izq = 100, der = 110, top = 4, Hh = top + Z.length * fh + 22;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Ganancia esperada por zona' }, zc);
+    const mx = Math.max(...Z.map(z => z.esp)) * 1.02, xs = v => izq + (W - izq - der) * v / mx;
+    ticks(mx, 4).forEach(v => { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 20, class: 'grid' }, svg); txt(svg, xs(v), Hh - 5, fmtMon(v), { 'text-anchor': 'middle' }); });
+    Z.forEach((z, i) => {
+      const y = top + i * fh;
+      txt(svg, izq - 10, y + fh / 2 + 4, z.nombre, { 'text-anchor': 'end', class: 't-ink' });
+      let x = izq;
+      pals.forEach(p => { const w = xs(z.porPal[p] || 0) - izq; if (w > 0) { el('rect', { x, y: y + 7, width: w, height: fh - 14, fill: css(PAL_COLOR[p]) }, svg); x += w; } });
+      txt(svg, x + 8, y + fh / 2 + 4, fmtMon(z.esp), { class: 't-strong' });
+      conTip(el('rect', { x: 0, y, width: W, height: fh, class: 'hit' }, svg), `<b>${esc(z.nombre)}</b><br>Esperado: ${fmtMon(z.esp)}/sem<br>` +
+        pals.map(p => `${PAL_NOM[p]}: ${fmtMon(z.porPal[p] || 0)}`).join('<br>') + `<br>${fmtInt(z.nt)} tiendas · ${fmtInt(z.n)} cambios<br>clic para filtrar`);
+    });
+    svg.querySelectorAll('rect.hit').forEach((h, i) => { h.style.cursor = 'pointer'; h.addEventListener('click', () => { $('#g-zona').value = Z[i].k; $('#g-zona').dispatchEvent(new Event('change')); }); });
+    el('line', { x1: izq, x2: izq, y1: top, y2: Hh - 20, class: 'axis' }, svg);
+  }
+  // 2) top 10 productos (o categorías si se clasifica por categoría)
+  const porTop = gf.por === 'categoria' ? 'categoria' : 'producto';
+  $('#g-ch2-t').textContent = porTop === 'categoria' ? 'Categorías que más venta aportan' : 'Productos que más venta aportan';
+  const tc = $('#ch-g-top'); tc.innerHTML = '';
+  const T = gAgrupar(regs, porTop).sort((a, b) => b.esp - a.esp).slice(0, 10);
+  if (!T.length) tc.innerHTML = '<p class="muted">Sin cambios con estos filtros.</p>';
+  else {
+    const mxT = T[0].esp, sinCat = n => n.split(' · ').slice(1).join(' · ') || n;
+    tc.innerHTML = `<table class="top-prod"><thead><tr><th>#</th>${porTop === 'producto' ? '<th>Producto</th><th>SKU</th><th>Categoría</th>' : '<th>Categoría</th>'}<th>Tiendas</th><th>Venta esperada / sem</th></tr></thead><tbody>` +
+      T.map((f, i) => { const p = porTop === 'producto' ? gProd[f.k] : null;
+        return `<tr><td>${i + 1}</td>${p ? `<td class="izq">${esc(sinCat(p.nombre))}</td><td class="mono">${esc(p.sku)}</td><td class="izq">${esc(titulo(p.cat))}</td>` : `<td class="izq">${esc(f.nombre)}</td>`}
+          <td>${fmtInt(f.nt)}</td><td><span class="celda-barra"><i style="width:${100 * f.esp / mxT}%"></i></span>${fmtMon(f.esp)}</td></tr>`; }).join('') + '</tbody></table>';
+  }
+  // 3) tabla
+  tablaGanancias(regs, tot);
+  $('#g-nota').textContent = G.nota;
+}
+function tablaGanancias(regs = gFiltrados(), tot = null) {
+  tot = tot || regs.reduce((a, r) => (a.esp += r.esp, a), { esp: 0 });
+  const NOM = { zona: 'Zona', producto: 'Producto', categoria: 'Categoría', tienda: 'Tienda' };
+  const { col, dir } = gOrden;
+  gFilasTabla = gAgrupar(regs, gf.por).map(f => gf.por === 'producto' ? { ...f, sku: gProd[f.k].sku, cat: titulo(gProd[f.k].cat) } : f)
+    .sort((a, b) => (['nombre', 'sku', 'cat'].includes(col) ? String(a[col]).localeCompare(String(b[col]), 'es') : a[col] - b[col]) * dir);
+  const vis = gFilasTabla.slice(0, 300), mx = Math.max(...gFilasTabla.map(f => f.esp), 1);
+  $('#g-tb-t').textContent = `Ranking por ${NOM[gf.por].toLowerCase()}`;
+  $('#g-tb-sub').textContent = `${fmtInt(gFilasTabla.length)} ${gf.por === 'categoria' ? 'categorías' : gf.por + (gf.por === 'zona' ? 's' : 's')}` +
+    (gFilasTabla.length > 300 ? ' (se muestran 300; descarga el CSV para verlas todas)' : '') + ` · clic en una fila para ${gf.por === 'tienda' ? 'verla en la red' : 'filtrar por ella'}.`;
+  const esProd = gf.por === 'producto';
+  const cols = [['nombre', NOM[gf.por]], ...(esProd ? [['sku', 'SKU'], ['cat', 'Categoría']] : []), ['n', 'Cambios'], ['nt', 'Tiendas'], ['esp', 'Venta esperada / sem'], ['pct', '% del total']];
+  $('#tb-g').innerHTML = `<table class="ordenable"><thead><tr>${cols.map(([k, n]) => k === 'pct' ? `<th>${n}</th>` : `<th data-col="${k}">${n}${k === col ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>` +
+    vis.map(f => `<tr data-k="${esc(f.k)}" class="clic"><td class="${gf.por === 'tienda' ? 'mono' : ''}">${esc(esProd ? (f.nombre.split(' · ').slice(1).join(' · ') || f.nombre) : f.nombre)}</td>${esProd ? `<td class="mono">${esc(gProd[f.k].sku)}</td><td class="izq">${esc(titulo(gProd[f.k].cat))}</td>` : ''}<td>${fmtInt(f.n)}</td><td>${fmtInt(f.nt)}</td>
+      <td><span class="celda-barra"><i style="width:${100 * f.esp / mx}%"></i></span>${fmtMon(f.esp)}</td><td>${fmt(100 * f.esp / (tot.esp || 1), 1)}%</td></tr>`).join('') +
+    (vis.length ? '' : `<tr><td colspan="${cols.length}" class="muted">Sin cambios con estos filtros.</td></tr>`) + '</tbody></table>';
+}
+
+/* ---------- ACCURACY ---------- */
+const ES_NUEVO = m => /^(GBM|Modelo fase A)/.test(m);
+const colorAcc = m => ES_NUEVO(m) ? css('--m-knn') : /KNN/.test(m) ? css('--m-knn-claro') : css('--m-ref');
+const FASE_TXT = {
+  A: 'Todo el catálogo: el modelo puede sugerir productos que la tienda ya vende. Acierto = la tienda lo vendió en el periodo.',
+  B: `Aún no vende: solo productos que la tienda no vendió en las ${A ? A.periodos.semanas_ventana : ''} semanas previas al corte (la métrica del entregable).`,
+  B2: 'Nuevos de verdad: solo productos que la tienda nunca vendió ni recibió por sell-in en todo el año.',
+};
+function dibujarAccuracy(redibujar) {
+  if (!A) { $('#acc-tres').innerHTML = '<p class="muted">No se encontró data/accuracy.js: presiona «Recalcular».</p>'; return; }
+  if (!accListo || redibujar) {
+    tarjetasAcc($('#acc-tres'), true);
+    // antes vs ahora
+    const c1 = $('#ch-acc-antes'); c1.innerHTML = `<div class="leg"><span><i style="background:${css('--m-ref')}"></i>Antes · KNN mejorado</span><span><i style="background:${css('--m-knn')}"></i>Ahora · modelo con historial completo</span></div>`;
+    const W = 900, gh = 70, izq = 230, der = 120, top = 6, Hh = top + A.tres.length * gh + 22;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Precision@3 antes y ahora' }, c1);
+    const xs = v => izq + (W - izq - der) * v / 100;
+    [0, 20, 40, 60, 80, 100].forEach(v => { el('line', { x1: xs(v), x2: xs(v), y1: top, y2: Hh - 20, class: 'grid' }, svg); txt(svg, xs(v), Hh - 5, v + '%', { 'text-anchor': 'middle' }); });
+    A.tres.forEach((t, i) => {
+      const y = top + i * gh;
+      txt(svg, izq - 12, y + 30, `${i + 1}. ${t.titulo}`, { 'text-anchor': 'end', class: 't-strong' });
+      txt(svg, izq - 12, y + 46, `${signo(t.ahora - t.antes)} pp`, { 'text-anchor': 'end' });
+      [[t.antes, css('--m-ref'), 'Antes'], [t.ahora, css('--m-knn'), 'Ahora']].forEach(([v, c, n], j) => {
+        const yb = y + 10 + j * 26; barraH(svg, izq, yb, Math.max(xs(v) - izq, 1), 20, c);
+        txt(svg, xs(v) + 8, yb + 15, `${fmt(v, 1)}%`, { class: 't-strong' });
+        conTip(el('rect', { x: izq, y: yb, width: W - izq, height: 22, class: 'hit' }, svg), `<b>${esc(t.titulo)}</b> · ${n}<br>Precision@3: ${fmt(v, 2)}%`);
+      });
+    });
+    el('line', { x1: izq, x2: izq, y1: top, y2: Hh - 20, class: 'axis' }, svg);
+    // diagnóstico de los "nuevos"
+    const g = A.diagnostico, antes = g.ya_vendido_antes, nuevo = g.totalmente_nuevos, si = g.nuevos - antes - nuevo;
+    const seg = [[`Ya lo vendía antes del ${fFecha(A.periodos.entrenamiento[0])}`, antes, '--m-knn'], ['No lo vendía, pero ya le llegaba por sell-in', si, '--m-knn-claro'], ['Nuevo de verdad', nuevo, '--m-basket']];
+    $('#acc-diag-txt').textContent = `En ${rango(A.periodos.prueba)} hubo ${fmtInt(g.nuevos)} pares tienda–producto que la tienda no había vendido en las ${A.periodos.semanas_ventana} semanas previas. ` + (antes > g.nuevos / 2 ? 'La mayoría no eran nuevos: la tienda ya los había vendido antes.' : `${fmt(100 * antes / g.nuevos, 0)}% ya los había vendido antes.`);
+    const c2 = $('#ch-acc-diag'); c2.innerHTML = '';
+    const W2 = 560, H2 = 70, s2 = el('svg', { viewBox: `0 0 ${W2} ${H2}`, role: 'img', 'aria-label': 'Composición de los productos nuevos' }, c2);
+    let x = 0;
+    seg.forEach(([n, v, c]) => {
+      const w = W2 * v / g.nuevos; el('rect', { x, y: 4, width: Math.max(w - 2, 1), height: 34, rx: 4, fill: css(c) }, s2);
+      if (w > 50) txt(s2, x + w / 2, 26, fmt(100 * v / g.nuevos, 0) + '%', { 'text-anchor': 'middle', fill: '#fff', style: 'fill:#fff;font-weight:650' });
+      conTip(el('rect', { x, y: 4, width: w, height: 34, class: 'hit' }, s2), `<b>${esc(n)}</b><br>${fmtInt(v)} pares (${fmt(100 * v / g.nuevos, 1)}%)`);
+      x += w;
+    });
+    c2.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Tipo</th><th>Pares</th><th>%</th></tr></thead><tbody>` +
+      seg.map(([n, v, c]) => `<tr><td><span class="dot" style="background:${css(c)}"></span> ${esc(n)}</td><td>${fmtInt(v)}</td><td>${fmt(100 * v / g.nuevos, 1)}%</td></tr>`).join('') +
+      `<tr class="total"><td>Total</td><td>${fmtInt(g.nuevos)}</td><td>100%</td></tr></tbody></table>`);
+    // importancia
+    const c3 = $('#ch-acc-imp'); c3.innerHTML = '';
+    const I = A.importancia.slice(0, 10), mx = I[0].valor;
+    hbars(c3, I.map((f, i) => ({ label: f.nombre, v: 100 * f.valor / mx, color: i < 3 ? css('--m-knn') : css('--m-knn-claro'), txt: fmt(f.valor, 3),
+      tip: `<b>${esc(f.nombre)}</b> (${esc(f.variable)})<br>Importancia: ${fmt(f.valor, 4)}` })), { W: 560, izq: 210, der: 60, ejes: false, max: 105 });
+    // tabla completa
+    const nomF = { A: 'Todo el catálogo', B: 'Aún no vende', B2: 'Nuevos de verdad' };
+    $('#tb-acc').innerHTML = `<table><thead><tr><th>Escenario</th><th>Método</th><th>Periodo</th><th>Precision@3</th><th>Hit Rate@3</th><th>Aciertos</th><th>SKU distintos</th></tr></thead><tbody>` +
+      A.metodos.map(r => `<tr${ES_NUEVO(r.metodo) ? ' class="destacada"' : ''}><td>${nomF[r.fase]}</td><td class="izq">${esc(r.metodo)}</td><td>${r.corte === 'prueba' ? 'Prueba' : 'Validación'}</td><td>${fmt(r.precision3, 2)}%</td><td>${fmt(r.hitrate3, 1)}%</td><td>${fmtInt(r.aciertos)}</td><td>${fmtInt(r.sku_distintos)}</td></tr>`).join('') + '</tbody></table>';
+    $('#acc-como').innerHTML = `<h2>Cómo se calculó</h2><ul>
+      <li><b>Fase A.</b> Para entrenar, el modelo puede sugerir cualquier producto Arca de la zona, aunque la tienda ya lo venda. Aprende de ${fmtInt(A.n_pares_entrenamiento)} pares tienda–producto.</li>
+      <li><b>Fase B.</b> Se usa el mismo modelo, pero solo se rankean los productos que la tienda aún no vende.</li>
+      <li><b>Modelo.</b> Gradient boosting con ${A.n_variables} variables: KNN, basket, popularidad, historial de ventas desde el ${fFecha(A.periodos.historia[0])}${A.sellin ? ', sell-in' : ''}, productos en expansión y rasgos de la tienda.</li>
+      <li><b>Protocolo.</b> Las fechas salen de los datos: se entrena con el corte del ${fFecha(A.periodos.validacion[0].corte)} y se valida con el del ${fFecha(A.periodos.validacion[1].corte)}. Para la prueba se reentrena con ambos cortes y se evalúa en ${rango(A.periodos.prueba)} con ${fmtInt(A.tiendas_evaluadas)} tiendas.</li></ul>`;
+    $('#acc-reco').innerHTML = `<h2>Qué significa</h2><ul>
+      <li>Casi toda la mejora viene de usar el <b>historial completo</b>: con solo ${A.periodos.semanas_ventana} semanas el modelo da ${fmt(A.solo_ventana_p3, 1)}%, contra ${fmt(A.tres[1].antes, 1)}% del KNN.</li>
+      <li>Conviene separar dos listas: <b>reactivación</b> (productos que la tienda vendió antes; ${fmt(A.tres[1].ahora_sin_sellin, 1)}% sin usar sell-in) y <b>descubrimiento</b> (productos que nunca tuvo; ${fmt(A.tres[2].ahora, 1)}%).</li>
+      <li>Si el periodo de prueba ya se usó antes para tomar decisiones, no es una prueba inédita. Un acierto indica que la tienda vendió el producto después, no que la sugerencia causara la venta.</li></ul>`;
+    accListo = true;
+  }
+  chAccMetodos();
+}
+function chAccMetodos() {
+  $('#acc-met-def').textContent = FASE_TXT[accFase];
+  const c = $('#ch-acc-met'); c.innerHTML = '';
+  const filas = A.metodos.filter(r => r.fase === accFase && r.corte === accCorte).sort((a, b) => b.precision3 - a.precision3);
+  hbars(c, filas.map(r => ({ label: r.metodo.replace('GBM ', 'Modelo · ').replace('Modelo fase A → todos los pares', 'Modelo fase A → nuevos'), v: r.precision3, color: colorAcc(r.metodo), strong: ES_NUEVO(r.metodo),
+    extra: `Hit ${fmt(r.hitrate3, 0)}% · ${fmtInt(r.sku_distintos)} SKU`,
+    tip: `<b>${esc(r.metodo)}</b><br>Precision@3: ${fmt(r.precision3, 2)}%<br>Hit Rate@3: ${fmt(r.hitrate3, 1)}%<br>Aciertos: ${fmtInt(r.aciertos)} · SKU distintos: ${fmtInt(r.sku_distintos)}` })),
+    { W: 900, izq: 400, der: 200, max: accFase === 'A' ? 100 : null });
+}
+['#seg-fase', '#seg-corte'].forEach(id => $(id).addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]'); if (!b || !A) return;
+  if (id === '#seg-fase') accFase = b.dataset.v; else accCorte = b.dataset.v;
+  document.querySelectorAll(id + ' button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  chAccMetodos();
+}));
 
 /* ---------------- panel derecho redimensionable ---------------- */
 {
@@ -1089,6 +1123,6 @@ function dibujarHallazgos() {
 
 /* ---------------- arranque ---------------- */
 aplicarFiltros();
-mostrarTab(location.hash.slice(1) || 'red');
+mostrarTab(location.hash.slice(1) || 'inicio');
 requestAnimationFrame(redimensionar);
 })();

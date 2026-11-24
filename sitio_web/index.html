@@ -13,16 +13,123 @@
     <p id="subtitulo" class="muted">Cargando datos…</p>
   </div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="red" aria-selected="true">Red de tiendas</button>
-    <button role="tab" data-tab="hallazgos" aria-selected="false">Hallazgos</button>
-    <button role="tab" data-tab="rendimiento" aria-selected="false">Rendimiento</button>
+    <button role="tab" data-tab="inicio" aria-selected="true">Inicio</button>
+    <button role="tab" data-tab="hallazgos" aria-selected="false">Oportunidades</button>
+    <button role="tab" data-tab="red" aria-selected="false">Tiendas</button>
+    <span class="tabs-sep" aria-hidden="true"></span>
+    <button role="tab" data-tab="accuracy" aria-selected="false" class="tab-tec">Accuracy</button>
   </nav>
-  <button type="button" id="btn-recalcular" class="btn-recalc" title="Vuelve a calcular la red con los datos de una carpeta">↻ Recalcular red</button>
+  <button type="button" id="btn-recalcular" class="btn-recalc" title="Vuelve a calcular todo el sitio con los datos de una carpeta">↻ Recalcular</button>
 </header>
 
 <main>
+  <!-- ============ INICIO ============ -->
+  <section id="tab-inicio" class="tab-panel active scroll">
+    <div class="perf">
+      <section class="hero ancho">
+        <h2 class="hero-h">¿Qué cambiar para vender más?</h2>
+        <p class="hero-p">Venta semanal extra que se espera si cada tienda lleva los productos Arca que le sugerimos y mueve sus productos de baja rotación a tiendas donde rinden más.</p>
+        <div class="dash-filtros" role="search" aria-label="Filtros">
+          <label class="bf-campo"><span>Zona</span> <select id="g-zona"></select></label>
+          <label class="bf-campo"><span>Categoría</span> <select id="g-cat"></select></label>
+          <label class="bf-campo bf-ancho"><span>Producto</span>
+            <input id="g-prod" type="search" list="g-prod-lista" placeholder="Busca un producto…" autocomplete="off"><datalist id="g-prod-lista"></datalist></label>
+          <label class="bf-campo"><span>Clasificar por</span>
+            <select id="g-por"><option value="zona">Zona</option><option value="producto">Producto</option><option value="categoria">Categoría</option><option value="tienda">Tienda</option></select></label>
+          <button id="g-limpiar" class="link">Limpiar filtros</button>
+        </div>
+        <div class="kpis dash-kpis" id="g-kpis"></div>
+      </section>
+
+      <article class="card ancho">
+        <div class="card-head">
+          <div>
+            <h2>Qué hacer primero</h2>
+            <p class="muted" id="op-sub">Las oportunidades con más venta en juego frente a tiendas parecidas.</p>
+          </div>
+          <button class="link" data-ir="hallazgos">Ver el detalle de cada una →</button>
+        </div>
+        <div class="op-lista" id="op-lista"></div>
+      </article>
+
+      <article class="card">
+        <h2>Venta esperada por zona</h2>
+        <p class="muted">Por semana, según el tipo de cambio. Toca una zona para filtrar.</p>
+        <div id="ch-g-zona" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2 id="g-ch2-t">Productos que más venta aportan</h2>
+        <p class="muted">Los 10 principales con los filtros actuales.</p>
+        <div id="ch-g-top" class="chart"></div>
+      </article>
+
+      <article class="card ancho">
+        <div class="card-head">
+          <div>
+            <h2 id="g-tb-t">Ranking</h2>
+            <p class="muted" id="g-tb-sub"></p>
+          </div>
+          <button id="g-csv" class="bf-mas">Descargar CSV</button>
+        </div>
+        <div id="tb-g" class="tabla-scroll"></div>
+        <p class="muted small" id="g-nota"></p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============ ACCURACY ============ -->
+  <section id="tab-accuracy" class="tab-panel scroll">
+    <div class="perf">
+      <div class="acc3 ancho" id="acc-tres"></div>
+
+      <article class="card ancho">
+        <h2>Antes y ahora, en el periodo de prueba</h2>
+        <p class="muted">Precision@3 del entregable anterior (KNN mejorado) y del nuevo modelo (gradient boosting con historial completo) en los 3 escenarios.</p>
+        <div id="ch-acc-antes" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>¿Qué son los productos «nuevos» del periodo de prueba?</h2>
+        <p class="muted" id="acc-diag-txt"></p>
+        <div id="ch-acc-diag" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <h2>¿Qué variables usa más el modelo?</h2>
+        <p class="muted">Cuánto empeora el modelo si se revuelve cada variable (importancia por permutación). Las 10 principales.</p>
+        <div id="ch-acc-imp" class="chart"></div>
+      </article>
+
+      <article class="card ancho">
+        <div class="card-head">
+          <div>
+            <h2>Todos los métodos probados</h2>
+            <p class="muted" id="acc-met-def"></p>
+          </div>
+          <div class="controles">
+            <div class="seg" id="seg-fase" role="group" aria-label="Escenario">
+              <button data-v="A" aria-pressed="false">Todo el catálogo</button>
+              <button data-v="B" aria-pressed="true">Aún no vende</button>
+              <button data-v="B2" aria-pressed="false">Nuevos de verdad</button>
+            </div>
+            <div class="seg" id="seg-corte" role="group" aria-label="Periodo">
+              <button data-v="validacion" aria-pressed="false">Validación</button>
+              <button data-v="prueba" aria-pressed="true">Prueba</button>
+            </div>
+          </div>
+        </div>
+        <div id="ch-acc-met" class="chart"></div>
+        <details class="tabla-det"><summary>Ver la tabla completa (todos los escenarios y periodos)</summary><div id="tb-acc" class="tabla-scroll"></div></details>
+      </article>
+
+      <article class="card texto" id="acc-como"></article>
+      <article class="card texto" id="acc-reco"></article>
+    </div>
+  </section>
+
   <!-- ============ RED ============ -->
-  <section id="tab-red" class="tab-panel active">
+  <section id="tab-red" class="tab-panel">
 
     <div class="red-wrap">
       <div class="barra-filtros" id="barra-filtros" role="search" aria-label="Filtros de tiendas">
@@ -66,7 +173,7 @@
         <button id="z-menos" aria-label="Alejar">−</button>
         <button id="z-reset" aria-label="Ver todo">⤢</button>
       </div>
-      <p class="ayuda muted">Arrastra para moverte · rueda para hacer zoom · clic en un punto (tienda) para ver sus 3 sugerencias y sus 30 vecinos · clic en el nombre de una zona para ver su perfil · tiendas cercanas se parecen · color = categoría más frecuente</p>
+      <p class="ayuda muted">Arrastra para moverte · rueda para hacer zoom · clic en un punto (tienda) para ver sus 3 sugerencias y sus <span class="js-k"></span> vecinos · clic en el nombre de una zona para ver su perfil · tiendas cercanas se parecen · color = categoría más frecuente</p>
       <div id="tooltip" class="tooltip" hidden></div>
     </div>
 
@@ -75,7 +182,7 @@
       <div id="detalle" class="detalle">
         <div class="vacio">
           <h2>Agrupaciones de tiendas</h2>
-          <p class="muted">Cada tienda busca sus 30 tiendas más parecidas dentro de su zona (KNN mejorado). Despliega una agrupación para ver sus tiendas, o haz clic en un punto de la red para ver sus 3 sugerencias.</p>
+          <p class="muted">Cada tienda busca sus <span class="js-k"></span> tiendas más parecidas dentro de su zona (KNN mejorado). Despliega una agrupación para ver sus tiendas, o haz clic en un punto de la red para ver sus 3 sugerencias.</p>
         </div>
       </div>
       <div class="lista-wrap">
@@ -94,82 +201,15 @@
         <div id="ch-hall" class="chart"></div>
       </article>
       <div id="h-cards" class="h-cards"></div>
-      <article class="card ancho texto" id="h-notas"></article>
     </div>
   </section>
 
-  <!-- ============ RENDIMIENTO ============ -->
-  <section id="tab-rendimiento" class="tab-panel">
-    <div class="perf">
-      <div class="kpis" id="kpis"></div>
-
-      <article class="card ancho">
-        <div class="card-head">
-          <div>
-            <h2>¿Qué porcentaje de las 3 sugerencias se vendió después?</h2>
-            <p class="muted">Diciembre 2025, tiendas que el modelo no vio al entrenar. Cuanto más alto, mejor.</p>
-          </div>
-          <div class="seg" id="seg-metrica" role="group" aria-label="Métrica">
-            <button data-m="precision3" aria-pressed="true">Precision@3</button>
-            <button data-m="hitrate3" aria-pressed="false">Hit Rate@3</button>
-            <button data-m="recall3" aria-pressed="false">Recall@3</button>
-          </div>
-        </div>
-        <p id="metrica-def" class="def"></p>
-        <div id="ch-metodos" class="chart"></div>
-        <details class="tabla-det"><summary>Ver tabla de métricas</summary><div id="tb-metodos"></div></details>
-      </article>
-
-      <article class="card ancho">
-        <h2>Mejoras de precisión del KNN</h2>
-        <p class="muted">Cada fila agrega un cambio y mide Precision@3 en la validación interna (2 ventanas, sin diciembre). Las últimas filas son ideas que se probaron y no ayudaron.</p>
-        <div id="ch-mej" class="chart"></div>
-      </article>
-
-      <article class="card">
-        <h2>Diferencias contra otras referencias</h2>
-        <p class="muted">Puntos porcentuales de Precision@3 e intervalo de confianza 97.5%. Si la barra no cruza el 0, la diferencia es sostenida.</p>
-        <div id="ch-contrastes" class="chart"></div>
-      </article>
-
-      <article class="card">
-        <h2>¿Cuántas agrupaciones conviene usar?</h2>
-        <p class="muted">Precision@3 en la validación interna (sin diciembre) según dónde se buscan los vecinos. Más grupos no siempre ayuda: con grupos chicos se pierden vecinos parecidos.</p>
-        <div id="ch-agrup" class="chart"></div>
-      </article>
-
-      <article class="card">
-        <h2>Productos con baja rotación</h2>
-        <p class="muted" id="rot-resumen"></p>
-        <div id="ch-rot" class="chart"></div>
-      </article>
-
-      <article class="card">
-        <h2>¿Depende del número de vecinos?</h2>
-        <p class="muted">Precision@3 de KNN con 5 a 80 vecinos, sin volver a elegir la configuración.</p>
-        <div id="ch-k" class="chart"></div>
-      </article>
-
-      <article class="card">
-        <h2>Efecto del sell-in previo</h2>
-        <p class="muted">Aciertos según si Arca ya había surtido el producto a la tienda antes del corte.</p>
-        <div id="ch-sellin" class="chart"></div>
-      </article>
-
-      <article class="card ancho">
-        <h2>Categorías más sugeridas</h2>
-        <p class="muted">Participación de cada categoría en las sugerencias de todas las tiendas.</p>
-        <div id="ch-cats" class="chart"></div>
-      </article>
-
-      <article class="card texto" id="hallazgos"></article>
-      <article class="card texto" id="sugerencias"></article>
-    </div>
-  </section>
 
 </main>
 
 <script src="data/datos.js"></script>
+<script src="data/accuracy.js"></script>
+<script src="data/ganancias.js"></script>
 <script src="app.js"></script>
 <script src="recalcular.js"></script>
 </body>
