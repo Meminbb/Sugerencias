@@ -24,7 +24,7 @@ NOTEBOOK = RAIZ / 'Recalcular_red.ipynb'
 PROGRESO = RAIZ / 'ejecuciones' / '_progreso'      # avance de la corrida en curso (estado.json y red_<n>.json)
 DEFECTO = RAIZ.parent / 'silver'                   # misma carpeta que usa el notebook principal
 DATA = SITIO / 'data'
-NECESARIOS = ['datos.js', 'accuracy.js', 'ganancias.js', 'mitienda.js', 'manifest.json']
+NECESARIOS = ['datos.js', 'accuracy.js', 'ganancias.js', 'mitienda.js', 'red_extra.js', 'manifest.json']
 sys.path.insert(0, str(RAIZ))
 from exportar_sitio import firma                     # huella de la carpeta de datos
 

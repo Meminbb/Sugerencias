@@ -230,6 +230,17 @@ def main():
     escribir_js(SITIO / 'mitienda.js', 'MITIENDA', MT)
     print('mitienda.js listo')
 
+    # ------------------------------------------------------------ 2c) red_extra.js: qué tiendas venden cada producto Arca (para el mapa)
+    vend = con.execute(f"""SELECT DISTINCT store_id,sku_id FROM so WHERE dup_rank=1 AND total_volume>0 AND is_ac
+        AND year_week BETWEEN DATE '{PER['entrenamiento'][0]}' AND DATE '{CORTE}'""").df()
+    vend['i'] = vend.store_id.map(ix_t); vend = vend.dropna(subset=['i'])
+    por_sku = vend.groupby('sku_id').i.apply(lambda x: sorted(int(v) for v in x))
+    por_sku = por_sku[por_sku.map(len) >= 3]
+    RX = dict(ventana=[PER['entrenamiento'][0], CORTE], skus=[[k, nombre(k), cat.categoria.get(k, '[Sin dato]')] for k in por_sku.index],
+              vende=por_sku.tolist())
+    escribir_js(SITIO / 'red_extra.js', 'RED_EXTRA', RX)
+    print(f'red_extra.js listo ({len(por_sku)} productos)')
+
     # ------------------------------------------------------------ 3) hallazgos (función de la sección 6h del notebook principal)
     nb = json.loads((NB / 'Entrega2_Componente2_KNN_agrupaciones_basket.ipynb').read_text(encoding='utf-8'))
     src = next(''.join(c['source']) for c in nb['cells'] if c['cell_type'] == 'code' and 'def hallazgos_ventas' in ''.join(c['source']))

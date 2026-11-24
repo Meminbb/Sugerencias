@@ -167,6 +167,10 @@
           <label class="bf-campo"><span>Tamaño</span> <select id="f-tamano"></select></label>
           <label class="bf-campo"><span>Territorio</span> <select id="f-territorio"></select></label>
           <label class="bf-campo"><span>Canal</span> <select id="f-canal"></select></label>
+          <label class="bf-campo"><span>Colorear por</span>
+            <select id="f-color"><option value="categoria">Categoría que más vende</option><option value="producto">Un producto</option><option value="oportunidad">Oportunidad (venta esperada)</option></select></label>
+          <label class="bf-campo bf-ancho" id="f-prodmapa-wrap" hidden><span>Producto</span>
+            <input id="f-prodmapa" type="search" list="f-prodmapa-lista" placeholder="Busca un producto…" autocomplete="off"><datalist id="f-prodmapa-lista"></datalist></label>
           <button type="button" class="bf-mas" id="bf-mas" aria-expanded="false" aria-controls="bf-extra">Más filtros <span aria-hidden="true">▾</span></button>
           <div class="bf-fin">
             <span class="contador"><b id="n-filtradas">0</b> de <span id="n-total">0</span> tiendas</span>
@@ -193,8 +197,9 @@
         <button id="z-menos" aria-label="Alejar">−</button>
         <button id="z-reset" aria-label="Ver todo">⤢</button>
       </div>
-      <p class="ayuda muted">Arrastra para moverte · rueda para hacer zoom · clic en un punto (tienda) para ver sus 3 sugerencias y sus <span class="js-k"></span> vecinos · clic en el nombre de una zona para ver su perfil · tiendas cercanas se parecen · color = categoría más frecuente</p>
+      <p class="ayuda muted">Arrastra para moverte · rueda para hacer zoom · toca una tienda para ver su red e intercambios · toca el nombre de una zona para ver su resumen</p>
       <div id="tooltip" class="tooltip" hidden></div>
+      <div id="leyenda-modo" class="leyenda" hidden></div>
     </div>
 
     <div class="resizer" id="resizer" role="separator" aria-orientation="vertical" aria-label="Cambiar el ancho del panel de información" tabindex="0" title="Arrastra para cambiar el ancho (doble clic: ancho normal)"></div>
@@ -202,7 +207,8 @@
       <div id="detalle" class="detalle">
         <div class="vacio">
           <h2>Agrupaciones de tiendas</h2>
-          <p class="muted">Cada tienda busca sus <span class="js-k"></span> tiendas más parecidas dentro de su zona (KNN mejorado). Despliega una agrupación para ver sus tiendas, o haz clic en un punto de la red para ver sus 3 sugerencias.</p>
+          <p class="muted">Toca una tienda para ver su red: con quién se compara, qué venden sus vecinas y con quién intercambia productos. Toca el nombre de una zona para ver su resumen.</p>
+          <button class="rc-sec plan-btn" id="ver-plan" type="button">Plan de movimientos de baja rotación →</button>
         </div>
       </div>
       <div class="lista-wrap">
@@ -231,6 +237,7 @@
 <script src="data/accuracy.js"></script>
 <script src="data/ganancias.js"></script>
 <script src="data/mitienda.js"></script>
+<script src="data/red_extra.js"></script>
 <script src="app.js"></script>
 <script src="recalcular.js"></script>
 </body>
