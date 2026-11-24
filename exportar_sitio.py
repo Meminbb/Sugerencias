@@ -53,6 +53,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--datos', default=str(NB.parent / 'silver')); ap.add_argument('--run', default=None)
     a = ap.parse_args()
     SILVER = silver_de(a.datos); assert SILVER is not None, f'No encontré tiendas.parquet en {a.datos}'
+    SILVER = SILVER.resolve()
     run = Path(a.run) if a.run else sorted((NB / 'ejecuciones').glob('accuracy_*'))[-1]
     R = pd.read_csv(run / 'resultados.csv', encoding='utf-8-sig')
     imp = pd.read_csv(run / 'importancia_variables.csv', encoding='utf-8-sig')
@@ -124,8 +125,42 @@ def main():
         x['pot'] = x.r_par.fillna(x.r_glob).fillna(0); x['zona'] = x.zona.fillna('Sin zona'); return x
 
     prods = D['productos']
-    knn = pd.DataFrame([(r[F['store_id']], prods[p][0]) for r in D['tiendas'] for p, _, _ in r[F['sugerencias']]], columns=['store_id', 'sku_id'])
-    gbm = pd.read_csv(run / 'sugerencias_gbm_sin_sellin.csv', encoding='utf-8-sig')[['store_id', 'sku_id']]
+    # ---- Sugerencias finales del sitio: el modelo nuevo (gradient boosting sin sell-in) en las tiendas donde se evaluó,
+    #      y el KNN de la red en las demás. Se reescriben en datos.js para que el mapa, Mi tienda y el resumen coincidan.
+    if 'sug_knn' not in D:   # las del KNN, tal como las dejó Recalcular_red.ipynb (se conservan para poder volver a exportar)
+        D['sug_knn'] = {r[F['store_id']]: r[F['sugerencias']] for r in D['tiendas']}
+    ya = con.execute(f"SELECT DISTINCT store_id,sku_id FROM so WHERE dup_rank=1 AND total_volume>0 AND year_week>DATE '{CORTE}'").df()
+    if (SILVER / 'sellin_semanal.parquet').exists():   # sell-in de las últimas 8 semanas (lo que Arca ya le surte)
+        con.execute(f"CREATE VIEW si AS SELECT * FROM read_parquet('{q(SILVER / 'sellin_semanal.parquet')}')")
+        ya = pd.concat([ya, con.execute("""WITH m AS (SELECT max(year_week) mx FROM si WHERE dup_rank=1)
+            SELECT DISTINCT d.store_id,CAST(s.sku_id AS VARCHAR) sku_id FROM si s JOIN dim d ON s.customer_id=d.ac_id, m
+            WHERE s.dup_rank=1 AND s.total_bottles>0 AND s.year_week > m.mx - INTERVAL 8 WEEK""").df()])
+    ya = set(map(tuple, ya[['store_id', 'sku_id']].to_numpy()))
+    g10 = pd.read_csv(run / 'sugerencias_gbm_sin_sellin.csv', encoding='utf-8-sig')
+    g10 = g10[[(a_, b_) not in ya for a_, b_ in zip(g10.store_id, g10.sku_id)]].sort_values(['store_id', 'rank'])
+    gbm = g10.groupby('store_id').head(3)[['store_id', 'sku_id']]
+    tiendas_gbm = set(gbm.store_id)
+    ix_t = {r[F['store_id']]: i for i, r in enumerate(D['tiendas'])}
+    # % de sus tiendas vecinas que vendieron el producto en la ventana de entrenamiento (la razón que ve el tendero)
+    vendido = set(map(tuple, con.execute(f"""SELECT DISTINCT store_id,sku_id FROM so WHERE dup_rank=1 AND total_volume>0
+        AND year_week BETWEEN DATE '{PER['entrenamiento'][0]}' AND DATE '{CORTE}'""").df().to_numpy()))
+    pidx = {p_[0]: i for i, p_ in enumerate(prods)}
+    for k in set(gbm.sku_id) - set(pidx):
+        pidx[k] = len(prods); prods.append([k, nombre(k), cat.categoria.get(k, '[Sin dato]')])
+    nuevas = {}
+    for s_, g in gbm.groupby('store_id'):
+        r = D['tiendas'][ix_t[s_]]; vec = [D['tiendas'][j][F['store_id']] for j in (r[F['vecinos']] or [])]
+        nuevas[s_] = [[pidx[k], round(100 * sum((v_, k) in vendido for v_ in vec) / max(len(vec), 1)), len(vec)] for k in g.sku_id]
+        for x in D['sug_knn'][s_]:          # si quedaron menos de 3, se completa con las del KNN
+            if len(nuevas[s_]) >= 3: break
+            if x[0] not in [y[0] for y in nuevas[s_]]: nuevas[s_].append(x)
+    for r in D['tiendas']:
+        sid = r[F['store_id']]
+        r[F['sugerencias']] = nuevas.get(sid) or D['sug_knn'][sid]
+    D['meta']['sugerencias_de'] = dict(modelo_nuevo=len(tiendas_gbm), knn=len(D['tiendas']) - len(tiendas_gbm))
+    print(f'sugerencias: modelo nuevo en {len(tiendas_gbm):,} tiendas, KNN en {len(D["tiendas"]) - len(tiendas_gbm):,}')
+    todas = pd.DataFrame([(r[F['store_id']], prods[p][0]) for r in D['tiendas'] for p, _, _ in r[F['sugerencias']]], columns=['store_id', 'sku_id'])
+    knn = todas[~todas.store_id.isin(tiendas_gbm)]; gbm = todas[todas.store_id.isin(tiendas_gbm)]
     bj = pd.DataFrame([(r[F['store_id']], prods[p][0], rot, dest[0][0], dest[0][1]) for r in D['tiendas'] for p, rot, ref, dest in (r[F['baja_rotacion']] or []) if dest],
                       columns=['store_id', 'sku_id', 'rot', 'dest', 'esp'])
 
@@ -141,7 +176,7 @@ def main():
     bj = bj.join(rpt, on='sku_id').merge(info[['store_id', 'zona']], on='store_id', how='left')
     bj['pot'] = ((bj.esp - bj.rot).clip(lower=0) * bj.rpt).fillna(0); bj['zona'] = bj.zona.fillna('Sin zona')
     nom_m = D['meta'].get('metodo_entregable') or 'KNN'
-    partes = [('knn', f'Productos nuevos · {nom_m}', valorar(knn), P_KNN), ('gbm', 'Productos nuevos · modelo nuevo', valorar(gbm), P_GBM),
+    partes = [('gbm', 'Productos nuevos · modelo nuevo', valorar(gbm), P_GBM), ('knn', f'Productos nuevos · {nom_m}', valorar(knn), P_KNN),
               ('mov', 'Mover baja rotación', bj, P_DEST or 0)]
     T_IX, K_IX, Z_IX = {}, {}, {}
     ix = lambda m, k: m.setdefault(k, len(m))
@@ -157,6 +192,44 @@ def main():
     escribir_js(SITIO / 'ganancias.js', 'GANANCIAS', GAN)
     print('ganancias.js listo')
 
+    # ------------------------------------------------------------ 2b) mitienda.js: lo que ve el tendero de SU tienda
+    # Por sugerencia: rango de venta semanal en tiendas parecidas que lo venden (cuartiles) y si la tienda ya lo vendió antes.
+    q_par = skr.groupby(['par', 'sku_id']).r.quantile([.25, .5, .75]).unstack().rename(columns={.25: 'p25', .5: 'p50', .75: 'p75'}).reset_index()
+    q_glob = skr.groupby('sku_id').r.quantile([.25, .5, .75]).unstack().rename(columns={.25: 'g25', .5: 'g50', .75: 'g75'})
+    s4 = todas.merge(info[['store_id', 'par']], on='store_id', how='left').merge(q_par, on=['par', 'sku_id'], how='left').join(q_glob, on='sku_id')
+    for a_, b_ in [('p25', 'g25'), ('p50', 'g50'), ('p75', 'g75')]: s4[a_] = s4[a_].fillna(s4[b_]).fillna(0)
+    con.register('sg', todas)
+    antes = con.execute(f"""SELECT s.store_id,s.sku_id,max(so.year_week) ult FROM sg s JOIN so ON so.store_id=s.store_id AND so.sku_id=s.sku_id
+        WHERE so.dup_rank=1 AND so.total_volume>0 AND so.year_week<=DATE '{CORTE}' GROUP BY ALL""").df()
+    con.unregister('sg')
+    s4 = s4.merge(antes, on=['store_id', 'sku_id'], how='left')
+    # Por tienda: venta Arca, productos Arca y participación de Arca en refrescos, contra la mediana de tiendas parecidas
+    tt = con.execute(f"""SELECT store_id,sum(total_revenue) rev,coalesce(sum(total_revenue) FILTER (WHERE is_ac),0) rev_ac,
+            count(DISTINCT sku_id) FILTER (WHERE is_ac) sku_ac,
+            coalesce(sum(total_revenue) FILTER (WHERE trim(category)='REFRESCOS'),0) rev_ref,
+            coalesce(sum(total_revenue) FILTER (WHERE trim(category)='REFRESCOS' AND is_ac),0) rev_ref_ac
+        FROM so WHERE dup_rank=1 AND total_volume>0 AND store_id IS NOT NULL
+          AND year_week > DATE '{CORTE}' - INTERVAL {SEMANAS_H} WEEK AND year_week <= DATE '{CORTE}' GROUP BY 1""").df().merge(st[['store_id', 'par', 'nsem']], on='store_id')
+    for c_ in ['rev', 'rev_ac', 'rev_ref', 'rev_ref_ac']: tt[c_] = tt[c_] / tt.nsem
+    tt['sh'] = np.where(tt.rev_ref > 0, tt.rev_ref_ac / tt.rev_ref.where(tt.rev_ref > 0), np.nan)
+    g_ = tt.groupby('par')
+    for c_ in ['rev_ac', 'sku_ac', 'sh']: tt['m_' + c_] = g_[c_].transform('median')
+    r1 = lambda v: None if pd.isna(v) else round(float(v), 1)
+    r3 = lambda v: None if pd.isna(v) else round(float(v), 3)
+    tiendas_mt = {r.store_id: [r1(r.rev_ac), r1(r.m_rev_ac), int(r.sku_ac), r1(r.m_sku_ac), r3(r.sh), r3(r.m_sh)] for r in tt.itertuples()}
+    sug_mt = {}
+    for r in s4.itertuples():
+        sug_mt.setdefault(r.store_id, []).append([r.sku_id, r1(r.p25), r1(r.p50), r1(r.p75), None if pd.isna(r.ult) else str(pd.Timestamp(r.ult).date())])
+    azar = R[(R.f == 'B') & (R.corte == 'prueba') & (R.metodo == 'Al azar (referencia)')].precision3
+    conf = dict(gbm=dict(precision=v('B', 'GBM pares nuevos · sin sell-in'), tiendas_con_acierto=v('B', 'GBM pares nuevos · sin sell-in', 'hitrate3')),
+                knn=dict(precision=v('B', 'KNN mejorado (entregable actual)'), tiendas_con_acierto=v('B', 'KNN mejorado (entregable actual)', 'hitrate3')),
+                azar=round(float(azar.iloc[0]), 2) if len(azar) else None, prueba=TEST)
+    MT = dict(corte=CORTE, semanas=SEMANAS_H, tasa=P_KNN, confianza=conf, fuente_gbm=sorted(tiendas_gbm), campos_tienda=['venta_arca', 'venta_arca_parecidas', 'productos_arca', 'productos_arca_parecidas',
+              'parte_arca_refrescos', 'parte_arca_refrescos_parecidas'], tiendas=tiendas_mt, sugerencias=sug_mt,
+              productos={k: [nombre(k), cat.categoria.get(k, '[Sin dato]')] for k in set(s4.sku_id) | set(bj.sku_id)})
+    escribir_js(SITIO / 'mitienda.js', 'MITIENDA', MT)
+    print('mitienda.js listo')
+
     # ------------------------------------------------------------ 3) hallazgos (función de la sección 6h del notebook principal)
     nb = json.loads((NB / 'Entrega2_Componente2_KNN_agrupaciones_basket.ipynb').read_text(encoding='utf-8'))
     src = next(''.join(c['source']) for c in nb['cells'] if c['cell_type'] == 'code' and 'def hallazgos_ventas' in ''.join(c['source']))
@@ -165,11 +238,14 @@ def main():
     con2 = duckdb.connect()
     for al, n in [('so', 'sellout_semanal'), ('dim', 'tiendas')]:
         con2.execute(f"CREATE VIEW {al} AS SELECT * FROM read_parquet('{q(SILVER / (n + '.parquet'))}')")
-    H, ctx = ns['hallazgos_ventas'](con2, CORTE, knn.astype(str), bj[['store_id', 'sku_id', 'rot', 'esp']], P_KNN, P_DEST or 0)
+    P_FIN = (P_GBM * len(gbm) + P_KNN * len(knn)) / max(len(gbm) + len(knn), 1)
+    H, ctx = ns['hallazgos_ventas'](con2, CORTE, todas.astype(str), bj[['store_id', 'sku_id', 'rot', 'esp']], P_FIN, P_DEST or 0)
     for h_ in H:
         for x_ in h_.get('top', []):
             if 'sku' in x_: x_['producto'] = nombre(x_['sku'])
-        if h_['id'] == 'sugerencias': h_['calculo'] = h_['calculo'].replace('en diciembre', 'en el periodo de prueba')
+        if h_['id'] == 'sugerencias':
+            h_['calculo'] = h_['calculo'].replace('en diciembre', 'en el periodo de prueba')
+            h_['titulo'] = 'Las 3 sugerencias por tienda'
     ctx['prueba'] = TEST
     D['hallazgos_ventas'] = dict(contexto=ctx, lista=H)
     D['meta']['hallazgos_de'] = run.name

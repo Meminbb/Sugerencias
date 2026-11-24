@@ -81,15 +81,24 @@ $('#subtitulo').textContent = `${fmtInt(tiendas.length)} tiendas · ventas hasta
 $('#n-total').textContent = fmtInt(tiendas.length);
 
 /* ---------------- pestañas ---------------- */
-const TABS = ['inicio', 'hallazgos', 'red', 'accuracy'];
-function mostrarTab(nombre) {
-  if (!TABS.includes(nombre)) nombre = 'inicio';
+let tiendaBuscada = null, tiendaEnMapa = null;   // tienda elegida en «Mi tienda» y la última que se marcó en el mapa
+const TABS = ['mitienda', 'inicio', 'hallazgos', 'red', 'accuracy'];
+function mostrarTab(ruta) {
+  let [nombre, arg] = String(ruta || '').split('/');
+  if (!TABS.includes(nombre)) nombre = 'mitienda';
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === nombre));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + nombre));
-  if (nombre === 'red') { redimensionar(); }
+  if (nombre === 'red') {
+    redimensionar();
+    // la tienda que se buscó en «Mi tienda» aparece ya seleccionada en el mapa (una vez por búsqueda)
+    const t = tiendaBuscada ? porId.get(tiendaBuscada) : null;
+    if (t && tiendaBuscada !== tiendaEnMapa) { tiendaEnMapa = tiendaBuscada; setTimeout(() => { redimensionar(); seleccionar(t, true); }, 30); }
+  }
   if (nombre === 'hallazgos') dibujarHallazgos();
   if (nombre === 'inicio') dibujarInicio();
   if (nombre === 'accuracy') dibujarAccuracy();
+  if (nombre === 'mitienda') mostrarMiTienda(arg ? decodeURIComponent(arg) : null);
+  $('#btn-recalcular').hidden = nombre === 'mitienda';   // recalcular es tarea de Arca, no del tendero
 }
 const irA = nombre => { history.replaceState(null, '', '#' + nombre); mostrarTab(nombre); window.scrollTo(0, 0); };
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => irA(b.dataset.tab)));
@@ -192,9 +201,13 @@ function dibujar() {
     ctx.restore();
   }
 
-  // 3) tiendas
+  // 3) tiendas (con una tienda elegida, las que no tienen relación con ella quedan translúcidas)
   const r = Math.max(1.6, Math.min(1.6 * vista.s, 6.5));
   const nVisibles = tiendas.reduce((n, t) => n + (t.vis ? 1 : 0), 0);
+  const envia = seleccion ? [...new Map(seleccion.baja.flatMap(b => b.dest).map(x => [x.id, porId.get(x.id)])).values()].filter(Boolean) : [];
+  const llega = seleccion ? [...new Map((recibe.get(seleccion.id) || []).map(x => [x.origen, porId.get(x.origen)])).values()].filter(Boolean) : [];
+  const rel = seleccion ? new Set([seleccion, ...seleccion.vec.map(v => tiendas[v]).filter(Boolean), ...envia, ...llega]) : null;
+  const ALFA_FONDO = 0.14;
   porAgr.forEach((lista, id) => {
     const c = colores.get(id);
     // primero atenuadas, luego visibles
@@ -205,10 +218,14 @@ function dibujar() {
     // con pocos resultados, los puntos visibles se agrandan y llevan contorno para encontrarlos fácil
     const rv = filtrando && nVisibles < 400 ? Math.min(Math.max(r * 1.8, 4.5), Math.max(r, 6.5)) : r;
     ctx.fillStyle = c;
-    ctx.beginPath();
-    for (const t of lista) if (t.vis) { const [x, y] = aPantalla(t.x, t.y); ctx.moveTo(x + rv, y); ctx.arc(x, y, rv, 0, 7); }
-    ctx.fill();
-    if (rv !== r) { ctx.strokeStyle = ink; ctx.lineWidth = 1.2; ctx.stroke(); }
+    for (const capa of rel ? [false, true] : [null]) {   // con selección: primero el fondo translúcido, luego las relacionadas
+      ctx.globalAlpha = capa === false ? ALFA_FONDO : 1;
+      ctx.beginPath();
+      for (const t of lista) if (t.vis && (capa === null || rel.has(t) === capa)) { const [x, y] = aPantalla(t.x, t.y); ctx.moveTo(x + rv, y); ctx.arc(x, y, rv, 0, 7); }
+      ctx.fill();
+      if (rv !== r) { ctx.strokeStyle = ink; ctx.lineWidth = 1.2; ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
   });
 
   // 4) etiqueta de cada panel: zona, tiendas y Precision@3 de diciembre (clic = perfil de la zona)
@@ -234,18 +251,31 @@ function dibujar() {
     ctx.beginPath(); ctx.arc(x, y, rad + 2, 0, 7); ctx.strokeStyle = surface; ctx.lineWidth = ancho + 2; ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, rad, 0, 7); ctx.strokeStyle = color; ctx.lineWidth = ancho; ctx.stroke();
   };
-  if (seleccion && seleccion.baja.length) {
-    // líneas punteadas hacia las tiendas destino de sus productos con baja rotación
-    const [ox, oy] = aPantalla(seleccion.x, seleccion.y);
-    ctx.save(); ctx.setLineDash([3, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = css('--m-basket');
-    const vistos = new Set();
-    seleccion.baja.forEach(b => b.dest.forEach(x => {
-      const t2 = porId.get(x.id); if (!t2 || vistos.has(x.id)) return; vistos.add(x.id);
-      const [dx, dy] = aPantalla(t2.x, t2.y);
-      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(dx, dy); ctx.stroke();
-      ctx.setLineDash([]); ctx.beginPath(); ctx.arc(dx, dy, Math.max(r + 3, 5), 0, 7); ctx.stroke(); ctx.setLineDash([3, 4]);
-    }));
+  // Flechas de productos con baja rotación: hacia afuera = esta tienda los manda; hacia adentro = otra tienda se los manda
+  const flecha = (a, b, color) => {
+    const [x1, y1] = aPantalla(a.x, a.y), [x2, y2] = aPantalla(b.x, b.y);
+    const d = Math.hypot(x2 - x1, y2 - y1); if (d < 4) return;
+    const ux = (x2 - x1) / d, uy = (y2 - y1) / d, ini = Math.max(r + 6, 9), fin = Math.max(r + 5, 8), cab = Math.min(10, Math.max(6, d / 6));
+    const sx = x1 + ux * ini, sy = y1 + uy * ini, ex = x2 - ux * fin, ey = y2 - uy * fin;
+    ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex - ux * cab * 0.6, ey - uy * cab * 0.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - ux * cab - uy * cab * 0.55, ey - uy * cab + ux * cab * 0.55);
+    ctx.lineTo(ex - ux * cab + uy * cab * 0.55, ey - uy * cab - ux * cab * 0.55); ctx.closePath(); ctx.fill();
+  };
+  const C_ENVIA = css('--m-basket'), C_LLEGA = css('--good');
+  if (seleccion && (envia.length || llega.length)) {
+    ctx.save(); ctx.globalAlpha = 0.95;
+    envia.forEach(t2 => { anillo(t2, C_ENVIA, Math.max(r + 3, 5.5), 1.5); flecha(seleccion, t2, C_ENVIA); });
+    llega.forEach(t2 => { anillo(t2, C_LLEGA, Math.max(r + 3, 5.5), 1.5); flecha(t2, seleccion, C_LLEGA); });
     ctx.restore();
+    // leyenda
+    const items = [envia.length && [C_ENVIA, `→ Le mandas productos que se te venden poco (${envia.length} tienda${envia.length > 1 ? 's' : ''})`],
+                   llega.length && [C_LLEGA, `← Te mandan productos que allá se venden poco (${llega.length} tienda${llega.length > 1 ? 's' : ''})`]].filter(Boolean);
+    ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const wL = Math.max(...items.map(([, t_]) => ctx.measureText(t_).width)) + 34, hL = items.length * 20 + 12, xL = 14, yL = H - hL - 34;
+    ctx.globalAlpha = 0.94; ctx.fillStyle = surface; ctx.beginPath(); ctx.roundRect(xL, yL, wL, hL, 8); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = grid; ctx.lineWidth = 1; ctx.stroke();
+    items.forEach(([c_, t_], k) => { const yy = yL + 16 + k * 20; ctx.fillStyle = c_; ctx.fillRect(xL + 10, yy - 2, 14, 4); ctx.fillStyle = ink; ctx.fillText(t_, xL + 30, yy); });
   }
   if (seleccion) {
     seleccion.vec.forEach(v => { const t2 = tiendas[v]; if (t2) anillo(t2, ink2, Math.max(r + 2, 4.5), 1); });
@@ -576,6 +606,7 @@ function seleccionar(t, centrar) {
   $('#detalle').innerHTML = `
     ${BTN_VOLVER}
     <div class="t-id">${esc(t.id)}</div>
+    <a class="link" href="#mitienda/${encodeURIComponent(t.id)}">Ver la ficha para el tendero →</a>
     <div class="agr-badge"><span class="dot" style="background:${colorAgr(t.g)}"></span>${esc(nombreCorto(a))}</div>
     <dl class="attrs">
       ${fila('Tamaño', t.tam)}${fila('Zona', t.zona)}${fila('Territorio', t.terr)}${fila('Canal', t.canal)}
@@ -881,7 +912,7 @@ function oportunidades() {
     <button class="op" data-ir="hallazgos" data-h="${esc(h.id)}">
       <span class="op-n">${i + 1}</span>
       <span class="op-txt"><b>${esc(cortoH(h))}</b><span class="op-acc">${esc(String(h.accion).replace('la pestaña de la red', 'la pestaña Tiendas'))}</span></span>
-      <span class="op-v"><b>${fmtMon(pot)}</b><span>en juego / semana · ${fmtInt(nt)} tiendas</span>${esp != null ? `<span>≈ ${fmtMon(esp)} esperado con la tasa real</span>` : ''}</span>
+      <span class="op-v"><b>${fmtMon(pot)}</b><span>se podrían vender por semana · ${fmtInt(nt)} tiendas</span>${esp != null ? `<span>≈ ${fmtMon(esp)} lo más probable</span>` : ''}</span>
     </button>`).join('') : '<p class="muted">Sin oportunidades en esta zona.</p>';
   cont.querySelectorAll('[data-h]').forEach(b => b.addEventListener('click', () => setTimeout(() => document.getElementById('h-' + b.dataset.h)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)));
 }
@@ -895,9 +926,10 @@ if (G) for (const [pal, P] of Object.entries(G.palancas))
   P.t.forEach((t, i) => GREG.push({ pal, t, k: P.k[i], z: P.z[i], pot: P.pot[i], esp: P.pot[i] * P.tasa }));
 const gProd = G ? G.productos.map(([sku, nombre, cat]) => ({ sku, nombre, cat })) : [];
 const gZona = z => G.zonas[z] === 'Sin zona' ? 'Sin zona' : capital(G.zonas[z]);
-const PAL_INCL = { todas: ['knn', 'mov'], knn: ['knn'], gbm: ['gbm'], mov: ['mov'] };
-const PAL_COLOR = { knn: '--m-knn', gbm: '--m-knn', mov: '--m-basket' };
-const PAL_NOM = G ? Object.fromEntries(Object.entries(G.palancas).map(([k, p]) => [k, p.nombre])) : {};
+const PAL_INCL = { todas: ['gbm', 'knn', 'mov'], knn: ['knn'], gbm: ['gbm'], mov: ['mov'] };
+const PAL_COLOR = { gbm: '--m-knn', knn: '--m-knn-claro', mov: '--m-basket' };
+const PAL_SIMPLE = { gbm: 'Agregar productos sugeridos', knn: 'Agregar productos sugeridos (tiendas con poco historial)', mov: 'Llevar productos que se venden poco a otra tienda' };
+const PAL_NOM = G ? Object.fromEntries(Object.entries(G.palancas).map(([k, p]) => [k, PAL_SIMPLE[k] || p.nombre])) : {};
 
 function gIniciar() {
   if (!G) { $('#g-kpis').innerHTML = '<p class="muted">No se encontró data/ganancias.js: presiona «Recalcular».</p>'; return; }
@@ -952,14 +984,15 @@ function dibujarGanancias() {
   if (!G) return;
   const regs = gFiltrados(), pals = PAL_INCL[gf.pal];
   const tot = regs.reduce((a, r) => (a.pot += r.pot, a.esp += r.esp, a), { pot: 0, esp: 0 }), nT = new Set(regs.map(r => r.t)).size;
-  const tasaTxt = pals.map(p => `${PAL_NOM[p]}: ${fmt(100 * G.palancas[p].tasa, 1)}% (${String(G.palancas[p].tasa_de || '').startsWith('notebook') ? 'validación del notebook principal' : 'medida en ' + rango(G.prueba)})`).join(' · ');
+  const TASA_TXT = { gbm: 'de cada 10 productos sugeridos', knn: 'en tiendas con poco historial, de cada 10', mov: 'de cada 10 productos que se cambian de tienda' };
+  const tasaTxt = pals.map(p => `${TASA_TXT[p] || PAL_NOM[p]}, ~${fmt(10 * G.palancas[p].tasa, 0)} se venden`).join('; ');
   $('#g-kpis').innerHTML = [
     [fmtMon(tot.esp), 'venta extra esperada por semana', 'v-grande'],
     [fmtMon(tot.esp * 52), 'al año'],
     [fmtInt(nT), 'tiendas con cambios sugeridos'],
-    [fmtInt(regs.length), 'cambios sugeridos (productos a llevar o mover)'],
+    [fmtInt(regs.length), 'productos a agregar o cambiar de tienda'],
   ].map(([v, l, c]) => `<div class="kpi ${c || ''}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('') +
-    `<p class="muted small dash-tasa">Calculado con la tasa real de acierto: ${tasaTxt}</p>`;
+    `<p class="muted small dash-tasa">Ya considera que no todo funciona: ${tasaTxt} (según lo que pasó en ${rango(G.prueba)}).</p>`;
   oportunidades();
   // 1) por zona, apilado por tipo de cambio
   const zc = $('#ch-g-zona'); zc.innerHTML = '';
@@ -1101,6 +1134,139 @@ function chAccMetodos() {
   chAccMetodos();
 }));
 
+/* =====================================================================
+   MI TIENDA: la vista del tendero (data/mitienda.js + data/datos.js)
+   ===================================================================== */
+const MT = window.MITIENDA || null;
+const mtIds = tiendas.map(t => t.id).sort();
+const sinCatN = n => String(n).split(' · ').slice(1).join(' · ') || n;
+const mes = s => new Date(s + 'T00:00:00').toLocaleDateString('es-MX', { month: 'long', year: 'numeric' });
+const deCada10 = pct => Math.max(1, Math.round(pct / 10));
+const ESTADOS = [['pedido', 'Ya lo pedí'], ['tengo', 'Ya lo tengo'], ['no', 'No me interesa']];
+const leerEstado = (t, k) => { try { return localStorage.getItem(`mt:${t}:${k}`) || ''; } catch (e) { return ''; } };
+const guardarEstado = (t, k, v) => { try { v ? localStorage.setItem(`mt:${t}:${k}`, v) : localStorage.removeItem(`mt:${t}:${k}`); } catch (e) { /* sin almacenamiento */ } };
+let mtListo = false;
+
+function mtIniciar() {
+  $('#mt-lista').innerHTML = mtIds.map(id => `<option value="${id}"></option>`).join('');
+  $('#mt-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const q = $('#mt-input').value.trim().toLowerCase();
+    if (!q) return;
+    const id = porId.has(q) ? q : (mtIds.filter(x => x.startsWith(q)).length === 1 ? mtIds.find(x => x.startsWith(q)) : null);
+    if (!id) { $('#mt-msg').textContent = mtIds.some(x => x.startsWith(q)) ? 'Hay varias tiendas que empiezan así: escribe el número completo o elígelo de la lista.' : 'No encontramos esa tienda. Revisa el número.'; return; }
+    abrirTienda(id);
+  });
+  $('#mt-ejemplo').addEventListener('click', () => {
+    const conDatos = mtIds.filter(id => porId.get(id).cob === 'P' && MT && MT.tiendas[id]);
+    abrirTienda(conDatos[Math.floor(Math.random() * conDatos.length)] || mtIds[0]);
+  });
+  $('#mt-ficha').addEventListener('click', e => {
+    const b = e.target.closest('[data-estado]');
+    if (b) {
+      const { t, k, estado } = b.dataset, nuevo = leerEstado(t, k) === estado ? '' : estado;
+      guardarEstado(t, k, nuevo);
+      b.closest('.mt-acciones').querySelectorAll('[data-estado]').forEach(x => x.setAttribute('aria-pressed', x.dataset.estado === nuevo));
+      b.closest('.mt-prod').classList.toggle('descartado', nuevo === 'no' || nuevo === 'tengo');
+      return;
+    }
+    const c = e.target.closest('[data-copiar]');
+    if (c) { navigator.clipboard?.writeText(c.dataset.copiar).then(() => { c.textContent = 'Copiado ✓'; setTimeout(() => { c.textContent = 'Copiar'; }, 1500); }); }
+  });
+  mtListo = true;
+}
+function abrirTienda(id) {
+  try { localStorage.setItem('mt:ultima', id); } catch (e) { /* ignorar */ }
+  history.replaceState(null, '', '#mitienda/' + encodeURIComponent(id));
+  mostrarMiTienda(id);
+}
+function mostrarMiTienda(id) {
+  if (!mtListo) mtIniciar();
+  if (!id) { try { id = localStorage.getItem('mt:ultima'); } catch (e) { id = null; } }
+  const t = id ? porId.get(id) : null;
+  $('#mt-msg').textContent = '';
+  if (!t) { $('#mt-ficha').innerHTML = ''; return; }
+  tiendaBuscada = t.id;
+  $('#mt-input').value = t.id;
+  $('#mt-ficha').innerHTML = fichaTienda(t);
+}
+
+function fichaTienda(t) {
+  const sugMT = new Map(((MT && MT.sugerencias[t.id]) || []).map(([k, p25, p50, p75, ult]) => [k, { p25, p50, p75, ult }]));
+  const comp = MT && MT.tiendas[t.id];
+  // Qué tan bien funcionaron las sugerencias en la prueba (con el método que se usó para esta tienda)
+  const fuenteGbm = MT && (MT.fuente_gbm || []).includes(t.id);
+  // las tiendas sin historial reciben los más vendidos en general: ese caso no se pudo medir, así que no se muestra la cifra
+  const conf = MT && MT.confianza && t.cob !== 'S' ? MT.confianza[fuenteGbm ? 'gbm' : 'knn'] : null, azar = MT && MT.confianza ? MT.confianza.azar : null;
+  const sug = t.sug.map(s => ({ ...s, x: sugMT.get(s.p.sku) || {} }));
+  const suma = k => sug.reduce((a, s) => a + (s.x[k] || 0), 0);
+  const parecidas = t.cob === 'P' ? `las ${t.vec.length || D.meta.configuracion.k} tiendas más parecidas a la tuya en ${capital(t.zona || 'tu zona')}`
+    : t.cob === 'E' ? 'tiendas parecidas a la tuya' : 'todas las tiendas';
+  const razon = s => t.cob === 'S'
+    ? `Es de los más vendidos: lo venden ${deCada10(s.punt)} de cada 10 tiendas.`
+    : `Lo venden <b>${deCada10(s.punt)} de cada 10</b> tiendas parecidas a la tuya.`;
+  const tarjeta = (s, i) => {
+    const est = leerEstado(t.id, s.p.sku);
+    return `<article class="mt-prod${est === 'no' || est === 'tengo' ? ' descartado' : ''}">
+      <div class="mt-prod-top"><span class="mt-n">${i + 1}</span>
+        <div><h3>${esc(sinCatN(s.p.nombre))}</h3><span class="mt-cat">${esc(titulo(s.p.cat))}</span></div></div>
+      <ul class="mt-razones">
+        <li>${razon(s)}</li>
+        ${s.x.ult ? `<li>Ya lo vendías: tu última venta fue en <b>${mes(s.x.ult)}</b>. Vale la pena volver a pedirlo.</li>` : ''}
+        ${s.x.p50 ? `<li>Las tiendas parecidas que lo venden sacan unos <b>${fmtMon(s.x.p50)} a la semana</b> con él (normalmente entre ${fmtMon(s.x.p25)} y ${fmtMon(s.x.p75)}).</li>` : ''}
+      </ul>
+      <div class="mt-codigo">Código para pedirlo a tu preventa: <code>${esc(s.p.sku)}</code> <button class="link" data-copiar="${esc(s.p.sku)}">Copiar</button></div>
+      <div class="mt-acciones" role="group" aria-label="¿Qué hiciste con este producto?">
+        ${ESTADOS.map(([v, n]) => `<button type="button" data-estado="${v}" data-t="${esc(t.id)}" data-k="${esc(s.p.sku)}" aria-pressed="${est === v}">${n}</button>`).join('')}
+      </div>
+    </article>`;
+  };
+  // tu tienda frente a tiendas parecidas
+  let compHTML = '';
+  if (comp) {
+    const [va, vp, na, np, sh, shp] = comp;
+    const fila = (titulo_, tu, ellas, fmtV, msgBajo, msgBien) => {
+      const mx = Math.max(tu || 0, ellas || 0, 1e-9), bajo = tu < 0.8 * ellas;
+      return `<div class="mt-comp"><div class="mt-comp-t">${titulo_}</div>
+        <div class="mt-barras"><span>Tú</span><span class="barra"><i class="${bajo ? 'mal' : ''}" style="width:${100 * (tu || 0) / mx}%"></i></span><b>${fmtV(tu)}</b>
+          <span>Parecidas</span><span class="barra"><i class="ref" style="width:${100 * (ellas || 0) / mx}%"></i></span><b>${fmtV(ellas)}</b></div>
+        <p class="muted small">${bajo ? msgBajo : msgBien}</p></div>`;
+    };
+    compHTML = `<section class="mt-sec"><h2>Tu tienda frente a tiendas parecidas</h2>
+      <p class="muted">Promedio por semana en las últimas ${MT.semanas} semanas. «Parecidas» son tiendas de tu misma zona y tamaño (la tienda de en medio).</p>
+      ${fila('Venta de productos Arca por semana', va, vp, v => fmtMon(v), 'Vendes menos Arca que tiendas como la tuya: hay espacio para crecer.', 'Vas igual o mejor que tiendas como la tuya.')}
+      ${fila('Productos Arca distintos que vendes', na, np, v => fmtInt(Math.round(v || 0)), 'Manejas menos variedad Arca que tiendas como la tuya: empieza por los productos de arriba.', 'Tu variedad Arca está al nivel de tiendas como la tuya.')}
+      ${sh != null && shp != null ? fila('De cada 10 refrescos que vendes, cuántos son Arca', 10 * sh, 10 * shp, v => fmt(v || 0, 1), 'La competencia te gana en refrescos: revisa refrigerador, exhibición y precio.', 'Arca tiene buena parte de tus refrescos.') : ''}
+    </section>`;
+  }
+  const baja = t.baja.slice(0, 5);
+  const bajaHTML = baja.length ? `<section class="mt-sec"><h2>Productos que se te venden poco</h2>
+    <p class="muted">Se venden mucho menos en tu tienda que en tiendas parecidas. Pide menos piezas o ponlos más a la vista.</p>
+    <ul class="mt-baja">${baja.map(b => `<li><div><b>${esc(sinCatN(b.p.nombre))}</b><span class="mt-cat">${esc(titulo(b.p.cat))}</span></div>
+      <span class="muted small">Tú: ~${fmt(b.rot, 1)} ventas por semana · parecidas: ~${fmt(b.ref, 1)}</span></li>`).join('')}</ul></section>` : '';
+  const hayRango = sug.some(s => s.x.p50);
+  return `
+    <section class="mt-cab">
+      <div><span class="muted small">Tienda</span><h2 class="mono">${esc(t.id)}</h2>
+        <span class="muted">${[t.tam, t.zona && capital(t.zona), t.terr].filter(Boolean).map(esc).join(' · ')}</span>
+        <button class="link mt-mapa" data-ir="red">Ver mi tienda en el mapa →</button></div>
+      ${hayRango ? `<div class="mt-resumen"><span class="muted small">Con estos ${sug.length} productos, tiendas como la tuya venden</span>
+        <b>${fmtMon(suma('p50'))} a la semana</b>
+        <span class="muted small">normalmente entre ${fmtMon(suma('p25'))} y ${fmtMon(suma('p75'))}</span></div>` : ''}
+    </section>
+    ${conf ? `<section class="mt-confianza">
+      <span><b>${deCada10(conf.tiendas_con_acierto)} de cada 10 tiendas</b> empezó a vender por su cuenta al menos uno de sus productos sugeridos en menos de un mes, sin que nadie se lo recomendara.</span>
+      ${azar ? `<span class="muted small">Un producto sugerido tiene ${fmt(conf.precision / azar, 0)} veces más probabilidad de venderse que uno elegido al azar.</span>` : ''}
+    </section>` : ''}
+    <section class="mt-sec"><h2>Productos que te conviene agregar</h2>
+      <p class="muted">${t.cob === 'S' ? 'Tu tienda todavía no tiene suficiente historial de ventas, así que te sugerimos los productos que más se venden en general.' : `Los elegimos viendo qué venden ${parecidas} y tú todavía no.`}
+        Ninguno es un producto que ya tengas o que Arca te haya surtido hace poco.</p>
+      <div class="mt-prods">${sug.map(tarjeta).join('')}</div>
+    </section>
+    ${compHTML}${bajaHTML}
+    <p class="muted small mt-pie">Con ventas hasta el ${fFecha(D.meta.corte)}. Tus respuestas («Ya lo pedí», etc.) se guardan solo en este navegador.</p>`;
+}
+
 /* ---------------- panel derecho redimensionable ---------------- */
 {
   const panel = $('#panel'), barra = $('#resizer'), ANCHO_DEF = 360, MIN = 280;
@@ -1123,6 +1289,6 @@ function chAccMetodos() {
 
 /* ---------------- arranque ---------------- */
 aplicarFiltros();
-mostrarTab(location.hash.slice(1) || 'inicio');
+mostrarTab(location.hash.slice(1) || 'mitienda');
 requestAnimationFrame(redimensionar);
 })();

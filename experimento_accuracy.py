@@ -24,7 +24,7 @@ def log(*a): print(f'{time.time()-T0:7.1f}s', *a, flush=True)
 NB = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser(); ap.add_argument('--datos', default=str(NB.parent / 'silver')); ap.add_argument('--salida', default=None)
 ARGS = ap.parse_args()
-_c = Path(ARGS.datos); SILVER = next((x for x in [_c, _c / 'silver'] if (x / 'tiendas.parquet').exists()), None)
+_c = Path(ARGS.datos).resolve(); SILVER = next((x for x in [_c, _c / 'silver'] if (x / 'tiendas.parquet').exists()), None)
 assert SILVER is not None, f'No encontré tiendas.parquet en {_c}'
 OUT = Path(ARGS.salida) if ARGS.salida else NB / 'ejecuciones' / ('accuracy_' + datetime.now().strftime('%Y%m%d_%H%M%S'))
 OUT.mkdir(parents=True, exist_ok=True)
@@ -258,6 +258,9 @@ def faseB(train, test, lbl):
     t = D[test]; c = t['candidate']; sd = dict(strict=t['strict'])
     add('B: solo nuevos', 'KNN mejorado (entregable actual)', lbl, metric(t['F']['knn'], c, t['Y'], t['evm'], **sd))
     add('B: solo nuevos', 'Popularidad de la zona', lbl, metric(t['group_pop'], c, t['Y'], t['evm'], **sd))
+    # referencia: 3 productos al azar entre los candidatos (promedio de 5 sorteos)
+    az = [metric(np.random.default_rng(42 + k).random(c.shape), c, t['Y'], t['evm']) for k in range(5)]
+    add('B: solo nuevos', 'Al azar (referencia)', lbl, {m: float(np.mean([a[m] for a in az])) for m in az[0]})
     add('B: solo nuevos', 'KNN con historia larga de vecinos', lbl, metric(t['F']['knn_long'], c, t['Y'], t['evm'], **sd))
     # 1) Propuesta del equipo: modelo entrenado con TODOS los pares (fase A) y luego se filtran los nuevos
     for nm in ['GBM todos los pares · todas las variables', 'GBM todos los pares · sin sell-in']:
@@ -291,8 +294,9 @@ imp = pd.DataFrame(dict(variable=ALL, importancia=pi.importances_mean)).sort_val
 imp.to_csv(OUT / 'importancia_variables.csv', index=False, encoding='utf-8-sig')
 # sugerencias finales del periodo de prueba con el modelo elegido (sin sell-in, para no sugerir lo que ya se le surte)
 clf_s, S_s = MODELS_B[('GBM pares nuevos · sin sell-in', LBL_TEST)]
-o, ok = top3(S_s, D['dic']['candidate'])
-dd = D['dic']; rows = [(s, r + 1, dd['skus'][o[i, r]], float(S_s[i, o[i, r]])) for i, s in enumerate(dd['targets'].store_id) for r in range(3) if ok[i, r]]
+# se guardan los 10 mejores por tienda: el sitio quita los que la tienda ya recibe y se queda con 3
+key = np.where(D['dic']['candidate'], S_s, -np.inf); o = np.argsort(-key, axis=1, kind='stable')[:, :10]; ok = np.take_along_axis(key, o, 1) > -np.inf
+dd = D['dic']; rows = [(s, r + 1, dd['skus'][o[i, r]], float(S_s[i, o[i, r]])) for i, s in enumerate(dd['targets'].store_id) for r in range(10) if ok[i, r]]
 pd.DataFrame(rows, columns=['store_id', 'rank', 'sku_id', 'prob']).to_csv(OUT / 'sugerencias_gbm_sin_sellin.csv', index=False, encoding='utf-8-sig')
 periodos = dict(historia=[HIST0, _d(_C - timedelta(weeks=8))], entrenamiento=[WIN0, CORTE], prueba=list(TEST), semanas_ventana=NSEM_WIN,
                 validacion=[dict(corte=c[1], etiqueta=[c[3], c[4]]) for c in CUTS[:2]])

@@ -1,7 +1,7 @@
 {
   "carpeta": "D:\\downloads\\Chrome\\Entrega2_Notebooks_y_Evidencias\\Entrega2_Componente2\\silver",
   "firma": "9eaefee05f7dea1e",
-  "generado": "2026-11-24T06:39:22+00:00",
+  "generado": "2026-11-24T07:37:07+00:00",
   "corte": "2025-11-24",
   "periodos": {
     "historia": [
@@ -35,6 +35,6 @@
     ]
   },
   "red": "red_20261124_063102",
-  "accuracy": "accuracy_20261124_003114",
+  "accuracy": "accuracy_20261124_012852",
   "metricas_de": "20261111_133932_522479"
 }

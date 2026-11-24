@@ -13,22 +13,42 @@
     <p id="subtitulo" class="muted">Cargando datos…</p>
   </div>
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="inicio" aria-selected="true">Inicio</button>
-    <button role="tab" data-tab="hallazgos" aria-selected="false">Oportunidades</button>
-    <button role="tab" data-tab="red" aria-selected="false">Tiendas</button>
+    <button role="tab" data-tab="mitienda" aria-selected="true">Mi tienda</button>
     <span class="tabs-sep" aria-hidden="true"></span>
-    <button role="tab" data-tab="accuracy" aria-selected="false" class="tab-tec">Accuracy</button>
+    <span class="tabs-grupo" aria-hidden="true">Arca</span>
+    <button role="tab" data-tab="inicio" aria-selected="false">Resumen</button>
+    <button role="tab" data-tab="hallazgos" aria-selected="false">Oportunidades</button>
+    <button role="tab" data-tab="red" aria-selected="false">Mapa de tiendas</button>
+    <button role="tab" data-tab="accuracy" aria-selected="false" class="tab-tec">Precisión</button>
   </nav>
   <button type="button" id="btn-recalcular" class="btn-recalc" title="Vuelve a calcular todo el sitio con los datos de una carpeta">↻ Recalcular</button>
 </header>
 
 <main>
-  <!-- ============ INICIO ============ -->
-  <section id="tab-inicio" class="tab-panel active scroll">
+  <!-- ============ MI TIENDA (para el tendero) ============ -->
+  <section id="tab-mitienda" class="tab-panel active scroll">
+    <div class="mt">
+      <div class="mt-buscar">
+        <h2>¿Qué productos te conviene agregar?</h2>
+        <p>Escribe el número de tu tienda y te decimos qué productos Arca venden las tiendas parecidas a la tuya y tú todavía no.</p>
+        <form class="mt-fila" id="mt-form" autocomplete="off">
+          <input id="mt-input" list="mt-lista" inputmode="text" placeholder="Número de tienda" aria-label="Número de tienda">
+          <button type="submit" class="rc-prim">Ver mi tienda</button>
+        </form>
+        <datalist id="mt-lista"></datalist>
+        <p class="mt-msg" id="mt-msg"></p>
+        <button class="link" id="mt-ejemplo" type="button">Ver una tienda de ejemplo</button>
+      </div>
+      <div id="mt-ficha"></div>
+    </div>
+  </section>
+
+  <!-- ============ RESUMEN PARA ARCA ============ -->
+  <section id="tab-inicio" class="tab-panel scroll">
     <div class="perf">
       <section class="hero ancho">
         <h2 class="hero-h">¿Qué cambiar para vender más?</h2>
-        <p class="hero-p">Venta semanal extra que se espera si cada tienda lleva los productos Arca que le sugerimos y mueve sus productos de baja rotación a tiendas donde rinden más.</p>
+        <p class="hero-p">Cuánto más se vendería por semana si cada tienda agrega los productos Arca que le sugerimos y si los productos que se venden poco en una tienda se llevan a otra donde se venden más.</p>
         <div class="dash-filtros" role="search" aria-label="Filtros">
           <label class="bf-campo"><span>Zona</span> <select id="g-zona"></select></label>
           <label class="bf-campo"><span>Categoría</span> <select id="g-cat"></select></label>
@@ -210,6 +230,7 @@
 <script src="data/datos.js"></script>
 <script src="data/accuracy.js"></script>
 <script src="data/ganancias.js"></script>
+<script src="data/mitienda.js"></script>
 <script src="app.js"></script>
 <script src="recalcular.js"></script>
 </body>
