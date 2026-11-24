@@ -133,21 +133,21 @@ def features(d):
     q = lambda sql: con.execute(sql).df()
     F = {}
     # --- propia historia en la ventana (lo que la tienda ya vende)
-    so_w = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) last FROM so_ac JOIN tg USING(store_id)
+    so_w = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) AS last FROM so_ac JOIN tg USING(store_id)
                WHERE year_week BETWEEN DATE '{WIN0}' AND DATE '{end}' GROUP BY ALL""")
     so_w['rec'] = (pd.Timestamp(end) - pd.to_datetime(so_w['last'])).dt.days / 7
     nweeks = (pd.Timestamp(end) - pd.Timestamp(WIN0)).days // 7 + 1
     F['own_weeks'] = mat(d, so_w, 'w') / nweeks
     F['own_recency'] = np.where(d['P'], mat(d, so_w, 'rec'), 99).astype(np.float32)
     # --- historia larga (antes de la ventana): ¿la tienda ya lo vendió en el año?
-    so_l = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) last FROM so_ac JOIN tg USING(store_id)
+    so_l = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) AS last FROM so_ac JOIN tg USING(store_id)
                WHERE year_week BETWEEN DATE '{HIST0}' AND DATE '{WIN0}' - INTERVAL 1 DAY GROUP BY ALL""")
     so_l['rec'] = (pd.Timestamp(WIN0) - pd.to_datetime(so_l['last'])).dt.days / 7
     F['long_weeks'] = mat(d, so_l, 'w') / 40
     has_l = mat(d, so_l, 'w') > 0
     F['long_recency'] = np.where(has_l, mat(d, so_l, 'rec'), 99).astype(np.float32)
     # --- sell-in (la tienda recibió el producto)
-    si_w = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) last FROM si_st JOIN tg USING(store_id)
+    si_w = q(f"""SELECT store_id,sku_id,count(*) w,max(year_week) AS last FROM si_st JOIN tg USING(store_id)
                WHERE year_week BETWEEN DATE '{HIST0}' AND DATE '{end}' GROUP BY ALL""")
     si_w['rec'] = (pd.Timestamp(end) - pd.to_datetime(si_w['last'])).dt.days / 7
     has_si = mat(d, si_w, 'w') > 0
@@ -162,7 +162,7 @@ def features(d):
     # --- SKU: tendencia de adopción (productos que se están expandiendo)
     sk = q(f"""WITH x AS (SELECT sku_id,store_id,min(year_week) f FROM so_ac WHERE year_week<=DATE '{end}' GROUP BY ALL)
              SELECT sku_id,count(*) FILTER (WHERE f> DATE '{wk(end,2)}') adopt2, count(*) FILTER (WHERE f> DATE '{wk(end,4)}') adopt4,
-                    count(*) n_all, min(f) first FROM x GROUP BY 1""").set_index('sku_id').reindex(d['skus'])
+                    count(*) n_all, min(f) AS first FROM x GROUP BY 1""").set_index('sku_id').reindex(d['skus'])
     sk_recent = q(f"""SELECT sku_id,count(DISTINCT store_id) FILTER (WHERE year_week> DATE '{wk(end,2)}') s2,
                     count(DISTINCT store_id) FILTER (WHERE year_week BETWEEN DATE '{wk(end,6)}' AND DATE '{wk(end,4)}') s_prev
                     FROM so_ac WHERE year_week<=DATE '{end}' GROUP BY 1""").set_index('sku_id').reindex(d['skus'])
